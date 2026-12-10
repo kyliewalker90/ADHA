@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+import logging
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -28,6 +29,10 @@ class LogStore:
         return conn
 
     def add(self, kind: str, message: str) -> None:
+        logging.log(logging.ERROR if kind == "error" else logging.INFO, "%s: %s", kind, message)
+        if kind == "connection":
+            kind = "activity"
+            message = "[connection] " + message
         if kind not in {"activity", "error", "install"}:
             kind = "error"
         stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
