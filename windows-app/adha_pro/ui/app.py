@@ -175,12 +175,13 @@ class AuditorWindow(ctk.CTk):
         if os.name != "nt":
             ctk.CTkLabel(self._host, text="USB discovery does not require debugging. MTP/PTP detection does not imply file access.", wraplength=760).pack(anchor="w")
         for device in self.station.devices:
-            ctk.CTkLabel(
-                self._host,
-                text=f"{device.mode}  {device.name}  serial {device.serial}  {device.vid}:{device.pid}  {device.com_port}  {device.state}",
-                wraplength=760,
-                justify="left",
-            ).pack(anchor="w", pady=4)
+            card = ctk.CTkFrame(self._host, corner_radius=14, fg_color=("#ffffff", "#16243a"))
+            card.pack(fill="x", pady=6)
+            ctk.CTkLabel(card, text=device.name, font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", padx=18, pady=(14, 2))
+            ctk.CTkLabel(card, text=device.mode.upper() + "  •  " + device.state, text_color=("#176b59", "#5eead4")).pack(anchor="w", padx=18)
+            ctk.CTkLabel(card, text=f"Serial: {device.serial}    USB: {device.vid}:{device.pid}    {device.com_port}", wraplength=760, justify="left").pack(anchor="w", padx=18, pady=(4, 14))
+            if device.mode in {"mtp", "usb"}:
+                ctk.CTkButton(card, text="Browse shared storage", command=lambda: self.show("Files")).pack(anchor="w", padx=18, pady=(0, 12))
 
     def _choose_storage(self):
         from adha_pro.core.storage import mounts
