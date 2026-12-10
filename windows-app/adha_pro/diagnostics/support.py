@@ -23,7 +23,7 @@ def export_support(destination, station, logs, data_dir, redact=True):
         for value in sorted(set(secrets), key=len, reverse=True):
             if value:
                 text = text.replace(value, "[redacted]")
-        return re.sub(r"(?i)(password|token|secret|api[_-]?key)\\s*[:=]\\s*[^\\s,;]+", r"\\1=[redacted]", text)
+        return re.sub(r"(?i)(password|token|secret|api[_-]?key)\s*[:=]\s*[^\s,;]+", r"\1=[redacted]", text)
     with zipfile.ZipFile(destination, "x", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr("environment.json", json.dumps({"created":datetime.now(timezone.utc).isoformat(),"platform":platform.platform(),"python":sys.version,"redacted":redact}, indent=2))
         z.writestr("station.json", clean(json.dumps(report, indent=2)))
