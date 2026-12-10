@@ -1,11 +1,12 @@
 """Versioned streaming encrypted backups; no plaintext staging on backup."""
 import os
+import hashlib
 import json
 import struct
 from pathlib import Path
 from Crypto.Cipher import AES
 from Crypto.Protocol.KDF import scrypt
-from .storage import FOLDERS, copy_new
+from .storage import FOLDERS, digest
 
 MAGIC = b"ADHAENC1"
 CHUNK = 1024 * 1024
@@ -121,6 +122,7 @@ def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=la
         dst = target / rel if target is not None and rel.parts[0] in folders else None
         out = None
         created = False
+        expected = hashlib.sha256()
         try:
             if dst is not None:
                 if not dst.resolve().is_relative_to(target.resolve()):
@@ -140,11 +142,14 @@ def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=la
                     raise ValueError("Invalid data record")
                 if out is not None:
                     out.write(block[1:])
+                    expected.update(block[1:])
                 remaining -= len(block)-1
                 bytes_progress(inp.tell(),total)
             if out is not None:
                 out.close()
                 out = None
+                if digest(dst) != expected.hexdigest():
+                    raise IOError("Restored file checksum mismatch")
                 copied += 1
             count += 1
         except Exception:
