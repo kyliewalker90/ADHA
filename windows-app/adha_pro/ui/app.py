@@ -4,7 +4,7 @@ import os
 import shutil
 import threading
 from pathlib import Path
-from tkinter import filedialog, messagebox
+from tkinter import filedialog, messagebox, simpledialog
 
 import customtkinter as ctk
 
@@ -253,6 +253,7 @@ class AuditorWindow(ctk.CTk):
             ctk.CTkLabel(self._host, text=str(exc)).pack(anchor="w")
 
     def _backup(self):
+        from adha_pro.core import encrypted_backup
         from adha_pro.core.storage import backup, restore, FOLDERS
         from datetime import datetime
         ctk.CTkLabel(self._host, text="Protect your personal files", font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w")
@@ -271,7 +272,28 @@ class AuditorWindow(ctk.CTk):
             source = filedialog.askdirectory(title="Select backup containing manifest.json", initialdir=str(self.services.backup_dir))
             if source and messagebox.askyesno("Restore", f"Restore shared files to {root}? Existing files will be skipped."):
                 self._storage_job("Restore", lambda: "Copied %s files; skipped %s existing files" % restore(Path(source), root))
-        ctk.CTkButton(self._host, text="Create verified backup", command=create, height=42).pack(anchor="w", pady=8)
+        def encrypted_create():
+            archive = filedialog.asksaveasfilename(title="Save encrypted backup", defaultextension=".adhaenc", filetypes=[("ADHA encrypted backup", "*.adhaenc")])
+            if not archive:
+                return
+            password = simpledialog.askstring("Encryption password", "Enter a strong password (at least 12 characters).", show="*")
+            if not password:
+                return
+            if len(password) < 12 or password != simpledialog.askstring("Confirm password", "Repeat password", show="*"):
+                messagebox.showerror("Backup", "Passwords must match and contain at least 12 characters.")
+                return
+            self._storage_job("Encrypted backup", lambda: f"Encrypted {encrypted_backup.create(root, Path(archive), password)} files")
+        def encrypted_restore():
+            archive = filedialog.askopenfilename(title="Open encrypted backup", filetypes=[("ADHA encrypted backup", "*.adhaenc")])
+            if not archive:
+                return
+            password = simpledialog.askstring("Decrypt backup", "Enter backup password", show="*")
+            if password and messagebox.askyesno("Restore", f"Restore to {root}? Existing files will be skipped. Temporary decrypted files are used during verification."):
+                self._storage_job("Encrypted restore", lambda: "Copied %s files; skipped %s existing files" % encrypted_backup.restore(Path(archive), root, password))
+        ctk.CTkLabel(self._host, text="Encrypted backups • AES-256-GCM • Password required", font=ctk.CTkFont(size=18, weight="bold")).pack(anchor="w", pady=(16,4))
+        ctk.CTkButton(self._host, text="Create encrypted backup", command=encrypted_create, height=42).pack(anchor="w", pady=8)
+        ctk.CTkButton(self._host, text="Restore encrypted backup", command=encrypted_restore, height=42).pack(anchor="w", pady=8)
+        ctk.CTkButton(self._host, text="Create unencrypted backup", command=create, height=42).pack(anchor="w", pady=8)
         ctk.CTkButton(self._host, text="Restore backup", command=recover, height=42).pack(anchor="w", pady=8)
 
     def _audit(self) -> None:
