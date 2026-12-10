@@ -31,3 +31,32 @@ class ToolParsingTests(unittest.TestCase):
         from adha_pro.diagnostics.probes import _parse_fastboot
         device, = _parse_fastboot("abc fastboot")
         self.assertEqual((device.vid, device.pid), ("", ""))
+
+
+class PixelMTPTests(unittest.TestCase):
+    def test_google_mtp_without_adb(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            phone = root / "1-2"
+            phone.mkdir()
+            for key, value in {"idVendor":"18d1", "idProduct":"abcd", "product":"Pixel 11", "busnum":"1", "devnum":"2"}.items():
+                (phone / key).write_text(value)
+            interface = root / "1-2:1.0"
+            interface.mkdir()
+            for key, value in {"bInterfaceClass":"06", "bInterfaceSubClass":"01", "bInterfaceProtocol":"01"}.items():
+                (interface / key).write_text(value)
+            device, = _linux_usb_devices(root, root / "missing")
+            self.assertEqual(device.mode, "mtp")
+            self.assertEqual(device.name, "Pixel 11")
+            self.assertIn("USB access unavailable", device.state)
+
+    def test_google_usb_without_mtp_descriptor(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "idVendor").write_text("18d1")
+            phone = root / "1-2"
+            phone.mkdir()
+            (phone / "idVendor").write_text("18d1")
+            (phone / "idProduct").write_text("1234")
+            device, = _linux_usb_devices(root)
+            self.assertEqual(device.mode, "usb")
