@@ -46,23 +46,29 @@ class AuditorWindow(ctk.CTk):
         ctk.set_default_color_theme("dark-blue")
         super().__init__()
         self.services = services
+        self._storage_busy = False
+        self._storage_root = None
+        self._storage_current = None
         self.station = Station()
         self.title("Android Driver Health Auditor Pro")
-        self.geometry("1180x760")
+        self.geometry("1280x820")
+        self.configure(fg_color=("#edf2f7", "#0b1220"))
         self.minsize(960, 640)
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
-        self._nav = ctk.CTkFrame(self, width=220, corner_radius=0)
+        self._nav = ctk.CTkFrame(self, width=220, corner_radius=0, fg_color=("#dce5ef", "#111c30"))
         self._nav.grid(row=0, column=0, sticky="nsw")
         self._body = ctk.CTkFrame(self, fg_color="transparent")
         self._body.grid(row=0, column=1, sticky="nsew", padx=16, pady=16)
         self._body.grid_columnconfigure(0, weight=1)
         self._body.grid_rowconfigure(1, weight=1)
         ctk.CTkLabel(self._nav, text="ADHA Pro", font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", padx=16, pady=(18, 4))
-        ctk.CTkLabel(self._nav, text="Service bench", text_color="#9aa3ad").pack(anchor="w", padx=16, pady=(0, 12))
+        ctk.CTkLabel(self._nav, text="ANDROID DEVICE STUDIO", text_color="#9aa3ad").pack(anchor="w", padx=16, pady=(0, 12))
         for name in (
             "Dashboard",
             "Devices",
+            "Files",
+            "Backup & restore",
             "Driver audit",
             "Installer",
             "Repair",
@@ -73,10 +79,10 @@ class AuditorWindow(ctk.CTk):
             "Activity",
             "Settings",
         ):
-            ctk.CTkButton(self._nav, text=name, anchor="w", command=lambda n=name: self.show(n)).pack(fill="x", padx=12, pady=3)
-        self._title = ctk.CTkLabel(self._body, text="Dashboard", font=ctk.CTkFont(size=22, weight="bold"))
+            ctk.CTkButton(self._nav, text=name, anchor="w", height=36, corner_radius=8, fg_color="transparent", hover_color=("#c5d5e5", "#243750"), text_color=("#17283e", "#e2e8f0"), command=lambda n=name: self.show(n)).pack(fill="x", padx=12, pady=3)
+        self._title = ctk.CTkLabel(self._body, text="Dashboard", font=ctk.CTkFont(size=30, weight="bold"))
         self._title.grid(row=0, column=0, sticky="w")
-        self._host = ctk.CTkScrollableFrame(self._body)
+        self._host = ctk.CTkScrollableFrame(self._body, fg_color="transparent")
         self._host.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
         self.show("Dashboard")
         self.after(200, self._present)
@@ -99,6 +105,8 @@ class AuditorWindow(ctk.CTk):
         renderer = {
             "Dashboard": self._dashboard,
             "Devices": self._devices,
+            "Files": self._files,
+            "Backup & restore": self._backup,
             "Driver audit": self._audit,
             "Installer": self._installer,
             "Repair": self._repair,
@@ -125,7 +133,7 @@ class AuditorWindow(ctk.CTk):
                 station, note = scan_station()
                 self.station = station
                 self.services.logs.add("activity", note)
-                self.after(0, lambda: self.show(self._title.cget("text")))
+                self.after(0, lambda: self.show(self._title.cget("text")) if self._title.cget("text") not in {"Files", "Backup & restore"} else None)
             except Exception as exc:
                 self.services.logs.add("activity", f"Scan failed: {exc}")
             finally:
@@ -173,6 +181,97 @@ class AuditorWindow(ctk.CTk):
                 wraplength=760,
                 justify="left",
             ).pack(anchor="w", pady=4)
+
+    def _choose_storage(self):
+        from adha_pro.core.storage import mounts
+        found = mounts()
+        initial = str(found[0]) if found else str(Path.home())
+        path = filedialog.askdirectory(title="Choose phone internal shared storage (mount in file manager first)", initialdir=initial)
+        if path:
+            self._storage_root = self._storage_current = Path(path)
+            self.show(self._title.cget("text"))
+
+    def _storage_job(self, title, job):
+        if self._storage_busy:
+            messagebox.showinfo(title, "Another transfer is running.")
+            return
+        self._storage_busy = True
+        status = ctk.CTkLabel(self._host, text="Working…")
+        status.pack(anchor="w", pady=8)
+        def work():
+            try:
+                result = job()
+                ok, note = True, str(result)
+            except Exception as exc:
+                ok, note = False, str(exc)
+            def done():
+                self._storage_busy = False
+                self.services.logs.add("activity" if ok else "error", title + ": " + note)
+                if status.winfo_exists():
+                    status.configure(text=note)
+                (messagebox.showinfo if ok else messagebox.showerror)(title, note)
+            self.after(0, done)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _files(self):
+        from adha_pro.core.storage import mounts, copy_new
+        ctk.CTkLabel(self._host, text="Shared storage · MTP", font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(self._host, text="Unlock the phone, select File Transfer and open it in your Linux file manager first.").pack(anchor="w", pady=6)
+        for mount in mounts():
+            ctk.CTkLabel(self._host, text=str(mount)).pack(anchor="w")
+        ctk.CTkButton(self._host, text="Select phone storage", command=self._choose_storage).pack(anchor="w", pady=8)
+        current = self._storage_current
+        if current is None:
+            return
+        ctk.CTkLabel(self._host, text=str(current), wraplength=760).pack(anchor="w")
+        try:
+            usage = shutil.disk_usage(current)
+            ctk.CTkLabel(self._host, text=f"Available: {usage.free/1024**3:.1f} GiB / {usage.total/1024**3:.1f} GiB (filesystem reported)").pack(anchor="w")
+        except OSError:
+            pass
+        def navigate(p):
+            self._storage_current = p
+            self.show("Files")
+        if current != self._storage_root:
+            ctk.CTkButton(self._host, text="Up one folder", command=lambda: navigate(current.parent)).pack(anchor="w")
+        def upload():
+            p = filedialog.askopenfilename()
+            if p:
+                self._storage_job("Upload", lambda: copy_new(Path(p), current / Path(p).name) or "File copied and verified")
+        ctk.CTkButton(self._host, text="Upload file", command=upload).pack(anchor="w", pady=6)
+        def download(p):
+            dest = filedialog.askdirectory(title="Save file to")
+            if dest:
+                self._storage_job("Download", lambda: copy_new(p, Path(dest)/p.name) or "File copied and verified")
+        try:
+            for p in sorted(current.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+                if p.is_symlink():
+                    continue
+                ctk.CTkButton(self._host, text=("Folder  " if p.is_dir() else "File  ") + p.name, anchor="w", fg_color=("#dce5ef","#19283e"), text_color=("#17283e","#e2e8f0"), command=(lambda p=p: navigate(p)) if p.is_dir() else (lambda p=p: download(p))).pack(fill="x", pady=2)
+        except OSError as exc:
+            ctk.CTkLabel(self._host, text=str(exc)).pack(anchor="w")
+
+    def _backup(self):
+        from adha_pro.core.storage import backup, restore, FOLDERS
+        from datetime import datetime
+        ctk.CTkLabel(self._host, text="Protect your personal files", font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(self._host, text="Shared storage only: " + ", ".join(FOLDERS) + ". No apps, private app data or system partitions.", wraplength=760).pack(anchor="w", pady=8)
+        ctk.CTkButton(self._host, text="Select phone storage", command=self._choose_storage).pack(anchor="w", pady=6)
+        root = self._storage_root
+        if root is None:
+            return
+        ctk.CTkLabel(self._host, text=str(root), wraplength=760).pack(anchor="w")
+        def create():
+            parent = filedialog.askdirectory(title="Backup destination", initialdir=str(self.services.backup_dir))
+            if parent:
+                dest = Path(parent) / datetime.now().strftime("ADHA-%Y%m%d-%H%M%S")
+                self._storage_job("Backup", lambda: f"Verified {backup(root, dest)} files in {dest}")
+        def recover():
+            source = filedialog.askdirectory(title="Select backup containing manifest.json", initialdir=str(self.services.backup_dir))
+            if source and messagebox.askyesno("Restore", f"Restore shared files to {root}? Existing files will be skipped."):
+                self._storage_job("Restore", lambda: "Copied %s files; skipped %s existing files" % restore(Path(source), root))
+        ctk.CTkButton(self._host, text="Create verified backup", command=create, height=42).pack(anchor="w", pady=8)
+        ctk.CTkButton(self._host, text="Restore backup", command=recover, height=42).pack(anchor="w", pady=8)
 
     def _audit(self) -> None:
         for driver in self.station.drivers:
