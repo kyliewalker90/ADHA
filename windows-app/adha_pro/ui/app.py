@@ -316,8 +316,19 @@ class AuditorWindow(ctk.CTk):
         ctk.CTkLabel(self._host, text="Shared storage only: " + ", ".join(FOLDERS) + ". No apps, private app data or system partitions.", wraplength=760).pack(anchor="w", pady=8)
         ctk.CTkButton(self._host, text="Select phone storage", command=self._choose_storage).pack(anchor="w", pady=6)
         ctk.CTkLabel(self._host, text="Local backup library", font=ctk.CTkFont(size=18, weight="bold")).pack(anchor="w", pady=8)
+        def verify_saved(archive):
+            password = simpledialog.askstring("Verify backup", "Enter password", show="*")
+            if password:
+                self._storage_job("Verify backup", lambda: f"Authenticated {encrypted_backup.verify(archive, password, self._transfer_progress, self._cancel_transfer.is_set)} files")
         for archive in sorted(self.services.backup_dir.glob("*.adhaenc"), reverse=True):
-            ctk.CTkLabel(self._host, text=f"{archive.name}  •  {archive.stat().st_size / 1048576:.1f} MiB").pack(anchor="w")
+            row = ctk.CTkFrame(self._host)
+            row.pack(fill="x", pady=3)
+            ctk.CTkLabel(row, text=f"{archive.name}  •  {archive.stat().st_size / 1048576:.1f} MiB").pack(side="left", padx=8)
+            ctk.CTkButton(row, text="Verify", width=80, command=lambda p=archive: verify_saved(p)).pack(side="right", padx=8)
+        def open_library():
+            import webbrowser
+            webbrowser.open(self.services.backup_dir.resolve().as_uri())
+        ctk.CTkButton(self._host, text="Open backup folder", command=open_library).pack(anchor="w", pady=4)
         root = self._storage_root
         if root is None:
             return
@@ -673,6 +684,17 @@ class AuditorWindow(ctk.CTk):
             if path:
                 self._storage_job("Support export", lambda: export_support(Path(path), self.station, self.services.logs, self.services.data_dir))
         ctk.CTkButton(self._host, text="Save diagnostic ZIP", command=save, height=42).pack(anchor="w", pady=8)
+        def hardware():
+            import json
+            from adha_pro.diagnostics.usb_details import details
+            window = ctk.CTkToplevel(self)
+            window.title("USB hardware diagnostics")
+            window.geometry("800x550")
+            output = ctk.CTkTextbox(window)
+            output.pack(fill="both", expand=True, padx=12, pady=12)
+            output.insert("1.0", json.dumps(details(), indent=2))
+            output.configure(state="disabled")
+        ctk.CTkButton(self._host, text="View USB hardware diagnostics", command=hardware).pack(anchor="w", pady=8)
         ctk.CTkButton(self._host, text="Open issue tracker", command=lambda: webbrowser.open("https://github.com/kyliewalker90/ADHA/issues")).pack(anchor="w", pady=8)
 
     def _settings(self) -> None:
