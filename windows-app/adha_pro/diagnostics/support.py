@@ -26,8 +26,10 @@ def export_support(destination, station, logs, data_dir, redact=True):
         return re.sub(r"(?i)(password|token|secret|api[_-]?key)\s*[:=]\s*[^\s,;]+", r"\1=[redacted]", text)
     with zipfile.ZipFile(destination, "x", compression=zipfile.ZIP_DEFLATED) as z:
         z.writestr("environment.json", json.dumps({"created":datetime.now(timezone.utc).isoformat(),"platform":platform.platform(),"python":sys.version,"redacted":redact}, indent=2))
+        from .usb_details import details
+        z.writestr("usb-hardware.json", clean(json.dumps(details(), indent=2)))
         z.writestr("station.json", clean(json.dumps(report, indent=2)))
-        z.writestr("events.json", clean(json.dumps([dict(row) for row in logs.recent(5000)], indent=2)))
+        z.writestr("events.json", json.dumps([{**dict(row), "message":clean(row["message"])} for row in logs.recent(5000)], indent=2))
         for name in ("startup-error.log", "application.log", "application.log.1"):
             p = Path(data_dir) / name
             if p.is_file():
