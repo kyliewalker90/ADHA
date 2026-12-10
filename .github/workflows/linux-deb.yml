@@ -1,0 +1,42 @@
+name: Build Linux Debian package
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "windows-app/**"
+      - ".github/workflows/linux-deb.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-deb:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl dpkg-dev python3-venv
+
+      - name: Build amd64 package
+        run: |
+          chmod +x windows-app/linux/build-deb.sh
+          windows-app/linux/build-deb.sh
+
+      - name: Verify package metadata
+        run: |
+          dpkg-deb --info public/adha-pro_1.0.2_amd64.deb
+          dpkg-deb --contents public/adha-pro_1.0.2_amd64.deb
+
+      - name: Upload Debian installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: adha-pro-deb-amd64
+          path: public/adha-pro_1.0.2_amd64.deb
+          if-no-files-found: error
+          retention-days: 30
