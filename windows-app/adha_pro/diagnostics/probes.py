@@ -122,24 +122,29 @@ def device_probe() -> list[Device]:
     devices: list[Device] = []
     if shutil.which("adb"):
         _code, text = run_cmd(["adb", "devices", "-l"])
-        devices.extend(_parse_adb(text))
+        if _code == 0:
+            devices.extend(_parse_adb(text))
     if shutil.which("fastboot"):
         _code, text = run_cmd(["fastboot", "devices"])
-        devices.extend(_parse_fastboot(text))
+        if _code == 0:
+            devices.extend(_parse_fastboot(text))
     devices.extend(_linux_usb_devices() if sys.platform.startswith("linux") else _wmi_special_modes())
     return devices
 
 
 def _parse_adb(text: str) -> list[Device]:
     found: list[Device] = []
-    for line in text.splitlines()[1:]:
+    for line in text.splitlines():
         parts = line.split()
-        if len(parts) < 2 or parts[1] not in {"device", "recovery", "sideload", "unauthorized", "offline"}:
+        if len(parts) < 2:
+            continue
+        state = "USB access unavailable" if parts[1:3] == ["no", "permissions"] else parts[1]
+        if state not in {"device", "recovery", "sideload", "unauthorized", "offline", "USB access unavailable"}:
             continue
         model = _field(parts, "model:") or "Android device"
         product = _field(parts, "product:")
         found.append(
-            Device("adb", model, product or model, "", "", parts[0], "unknown", "", "", "", parts[1])
+            Device("adb", model, product or model, "", "", parts[0], "unknown", "", "", "", state)
         )
     return found
 
@@ -156,7 +161,7 @@ def _parse_fastboot(text: str) -> list[Device]:
     for line in text.splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[1] == "fastboot":
-            found.append(Device("fastboot", "Fastboot device", "", "", "", parts[0], "unknown", "18D1", "4EE0", "", "fastboot"))
+            found.append(Device("fastboot", "Fastboot device", "", "", "", parts[0], "unknown", "", "", "", "fastboot"))
     return found
 
 
