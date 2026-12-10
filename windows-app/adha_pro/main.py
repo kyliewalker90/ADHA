@@ -8,7 +8,7 @@ from pathlib import Path
 def data_dir() -> Path:
     local = os.environ.get("LOCALAPPDATA")
     base = Path(local) / "ADHA" if local else Path.home() / ".adha"
-    base.mkdir(parents=True, exist_ok=True)
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
     return base
 
 
@@ -66,6 +66,57 @@ def _report_startup_failure() -> None:
 
 
 def main() -> int:
+    if os.name != "nt":
+        os.umask(0o077)
+    if sys.argv[1:] == ["--version"]:
+        print("ADHA Pro 1.1.0 RC1")
+        return 0
+    if sys.argv[1:] == ["--help"]:
+        print("ADHA Pro: --version | --diagnostics | --watch | --support PATH | --help")
+        return 0
+    import logging
+    from logging.handlers import RotatingFileHandler
+    import threading
+    handler = RotatingFileHandler(data_dir() / "application.log", maxBytes=2*1024*1024, backupCount=2, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(threadName)s %(message)s")
+    logging.info("ADHA startup; Python %s; OS %s", sys.version.split()[0], sys.platform)
+    def thread_error(args):
+        logging.error("Unhandled worker exception", exc_info=(args.exc_type,args.exc_value,args.exc_traceback))
+    threading.excepthook = thread_error
+    if len(sys.argv) == 3 and sys.argv[1] == "--support":
+        from adha_pro.diagnostics.support import export_support
+        from adha_pro.diagnostics.probes import scan_station
+        from adha_pro.database.store import LogStore
+        station, _ = scan_station()
+        print(export_support(Path(sys.argv[2]), station, LogStore(data_dir() / "adha.sqlite"), data_dir()))
+        return 0
+    if sys.argv[1:] == ["--watch"]:
+        import json
+        import time
+        from datetime import datetime, timezone
+        from dataclasses import asdict
+        from adha_pro.diagnostics.probes import device_probe
+        previous = {}
+        try:
+            while True:
+                current = {(d.mode, d.serial): asdict(d) for d in device_probe()}
+                for key in sorted(previous.keys() | current.keys()):
+                    before, after = previous.get(key), current.get(key)
+                    if before != after:
+                        event = "connected" if before is None else "disconnected" if after is None else "changed"
+                        print(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(), "event": event, "device": after or before}), flush=True)
+                previous = current
+                time.sleep(2)
+        except KeyboardInterrupt:
+            return 0
+    if sys.argv[1:] == ["--diagnostics"]:
+        import json
+        from dataclasses import asdict
+        from adha_pro.diagnostics.probes import scan_station
+        from adha_pro.core.score import evaluate
+        station, note = scan_station()
+        print(json.dumps({"station": asdict(station), "evaluation": asdict(evaluate(station)), "note": note}, indent=2))
+        return 0
     try:
         _pywin32_dlls()
         from adha_pro.ui.app import AuditorWindow, Services
@@ -73,9 +124,11 @@ def main() -> int:
         services = Services(data_dir())
         services.logs.add("activity", "Auditor started")
         window = AuditorWindow(services)
+        window.report_callback_exception = lambda typ, val, tb: logging.error("GUI callback failed", exc_info=(typ,val,tb))
         window.mainloop()
         return 0
     except Exception:
+        logging.exception("Startup failed")
         _report_startup_failure()
         return 1
 

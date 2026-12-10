@@ -6,6 +6,10 @@ on:
     paths:
       - "windows-app/**"
       - ".github/workflows/linux-deb.yml"
+  pull_request:
+    paths:
+      - "windows-app/**"
+      - ".github/workflows/linux-deb.yml"
   workflow_dispatch:
 
 permissions:
@@ -17,6 +21,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install packaging tools
         run: |
@@ -30,13 +36,81 @@ jobs:
 
       - name: Verify package metadata
         run: |
-          dpkg-deb --info public/adha-pro_1.0.2_amd64.deb
-          dpkg-deb --contents public/adha-pro_1.0.2_amd64.deb
+          dpkg-deb --info public/adha-pro_1.1.0~rc1_amd64.deb
+          dpkg-deb --contents public/adha-pro_1.1.0~rc1_amd64.deb
+
+      - name: Verify installed launcher and GUI runtime
+        run: |
+          set -eux
+          pkg=public/adha-pro_1.1.0~rc1_amd64.deb
+          test "$(dpkg-deb -f "$pkg" Package)" = "adha-pro"
+          test "$(dpkg-deb -f "$pkg" Architecture)" = "amd64"
+          mkdir -p "$RUNNER_TEMP/adha-unpack"
+          dpkg-deb -x "$pkg" "$RUNNER_TEMP/adha-unpack"
+          root="$RUNNER_TEMP/adha-unpack/usr/lib/adha-pro"
+          test -x "$root/python/bin/python3"
+          test -f "$root/python/lib/tcl9.0/init.tcl"
+          test -f "$root/python/lib/tk9.0/tk.tcl"
+          test -f "$RUNNER_TEMP/adha-unpack/usr/share/applications/adha-pro.desktop"
+          test -f "$RUNNER_TEMP/adha-unpack/usr/lib/udev/rules.d/99-adha-android.rules"
+          grep -q 'tcl9.0' "$RUNNER_TEMP/adha-unpack/usr/bin/adha-pro"
+          grep -q 'tk9.0' "$RUNNER_TEMP/adha-unpack/usr/bin/adha-pro"
+          PYTHONPATH="$root" PYTHONNOUSERSITE=1 \
+          TCL_LIBRARY="$root/python/lib/tcl9.0" \
+          TK_LIBRARY="$root/python/lib/tk9.0" \
+          LD_LIBRARY_PATH="$root/python/lib" \
+            "$root/python/bin/python3" -c 'import tkinter, customtkinter; from adha_pro.main import main; print("linux launcher imports OK")'
+
+      - name: Install package and test desktop startup
+        run: |
+          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.1.0~rc1_amd64.deb
+          root=/usr/lib/adha-pro
+          export PYTHONPATH="$root"
+          export LD_LIBRARY_PATH="$root/python/lib"
+          export TCL_LIBRARY="$root/python/lib/tcl9.0"
+          export TK_LIBRARY="$root/python/lib/tk9.0"
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_linux_usb.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_storage.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_encrypted_backup.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_support.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_transfer.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_resume.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_jobs.py
+          adha-pro --support "$RUNNER_TEMP/adha-support.zip"
+          xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); Path(d.name,"onboarding-seen").touch(); w=AuditorWindow(Services(Path(d.name))); [w.show(p) for p in ("Devices","Files","Transfers","Backup & restore","ADB","Fastboot","Activity","Support & diagnostics","Settings","Dashboard")]; w.after(250, w.destroy); w.mainloop()'
+          adha-pro --diagnostics > "$RUNNER_TEMP/adha-diagnostics.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["station"]["env"]["os_name"].startswith("Linux")' "$RUNNER_TEMP/adha-diagnostics.json"
+          unzip -t "$RUNNER_TEMP/adha-support.zip"
+          (cd public && sha256sum adha-pro_1.1.0~rc1_amd64.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
+          adb version
+          fastboot --version
+
+      - name: Verify upgrade from previous package
+        run: |
+          set -eux
+          git show origin/main:public/adha-pro_1.0.2_amd64.deb > "$RUNNER_TEMP/adha-pro_1.0.2_amd64.deb"
+          sudo apt-get install -y --allow-downgrades "$RUNNER_TEMP/adha-pro_1.0.2_amd64.deb"
+          mkdir -p "$HOME/.adha/backups"
+          printf "preserve me" > "$HOME/.adha/backups/upgrade-test.txt"
+          sudo apt-get install -y ./public/adha-pro_1.1.0~rc1_amd64.deb
+          test "$(cat "$HOME/.adha/backups/upgrade-test.txt")" = "preserve me"
+          adha-pro --diagnostics > /dev/null
+
+      - name: Verify reinstall and removal
+        run: |
+          sudo apt-get install -y --reinstall ./public/adha-pro_1.1.0~rc1_amd64.deb
+          adha-pro --diagnostics > /dev/null
+          sudo apt-get remove -y adha-pro
+          test ! -e /usr/bin/adha-pro
+          sudo apt-get install -y ./public/adha-pro_1.1.0~rc1_amd64.deb
+          adha-pro --diagnostics > /dev/null
 
       - name: Upload Debian installer
         uses: actions/upload-artifact@v4
         with:
           name: adha-pro-deb-amd64
-          path: public/adha-pro_1.0.2_amd64.deb
+          path: |
+            public/adha-pro_1.1.0~rc1_amd64.deb
+            public/SHA256SUMS
           if-no-files-found: error
           retention-days: 30

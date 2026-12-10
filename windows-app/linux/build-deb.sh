@@ -8,7 +8,7 @@ cleanup() {
 }
 trap cleanup EXIT HUP INT TERM
 app="$stage/usr/lib/adha-pro"
-tarball=/tmp/cpython312.tar.gz
+tarball="$wheels/cpython312.tar.gz"
 url="https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"
 mkdir -p "$app/packages" \
     "$stage/usr/bin" \
@@ -27,8 +27,8 @@ for name in mediatek qualcomm samsung mtkclient; do
 done
 # Use an isolated environment so Ubuntu's externally-managed Python policy
 # does not block downloading the binary wheels used by the bundled runtime.
-python3 -m venv "$stage/build-venv"
-"$stage/build-venv/bin/python" -m pip download --dest "$wheels" \
+python3 -m venv "$wheels/build-venv"
+"$wheels/build-venv/bin/python" -m pip download --dest "$wheels" \
     --python-version 3.12 --only-binary=:all: --platform manylinux2014_x86_64 \
     pillow psutil requests pyserial pyusb pycryptodome pycryptodomex colorama \
     customtkinter darkdetect packaging >/dev/null
@@ -70,10 +70,11 @@ Path(sys.argv[1]).write_bytes(png)
 PY
 # Verify the bundled interpreter can import the GUI and its runtime dependencies.
 PYTHONPATH="$app" PYTHONNOUSERSITE=1 \
-    TCL_LIBRARY="$app/python/lib/tcl8.6" TK_LIBRARY="$app/python/lib/tk8.6" \
+    TCL_LIBRARY="$app/python/lib/tcl9.0" TK_LIBRARY="$app/python/lib/tk9.0" \
     LD_LIBRARY_PATH="$app/python/lib" \
     "$app/python/bin/python3" -c "import tkinter, customtkinter, PIL, psutil, requests; print('imports-ok', tkinter.TkVersion)"
-out="$root/public/adha-pro_1.0.2_amd64.deb"
+mkdir -p "$root/public"
+out="$root/public/adha-pro_1.1.0~rc1_amd64.deb"
 dpkg-deb --root-owner-group -Zxz --build "$stage" "$out"
 dpkg-deb -I "$out"
 echo "wrote $out"
