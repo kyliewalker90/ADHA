@@ -36,7 +36,7 @@ def read_record(inp, key, header, index):
     cipher.update(header + struct.pack(">Q", index))
     return cipher.decrypt_and_verify(exact(size), tag)
 
-def create(source, archive, password, progress=lambda msg: None, cancelled=lambda: False):
+def create(source, archive, password, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS):
     source, archive = Path(source), Path(archive)
     if not source.is_dir():
         raise ValueError("Select shared storage")
@@ -51,6 +51,8 @@ def create(source, archive, password, progress=lambda msg: None, cancelled=lambd
             created = True
             out.write(header)
             for name in FOLDERS:
+                if name not in folders:
+                    continue
                 folder = source / name
                 if not folder.is_dir() or folder.is_symlink():
                     continue
@@ -87,7 +89,7 @@ def create(source, archive, password, progress=lambda msg: None, cancelled=lambd
             archive.unlink(missing_ok=True)
         raise
 
-def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=lambda: False):
+def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS):
     index = copied = skipped = count = 0
     seen = set()
     while True:
@@ -110,7 +112,7 @@ def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=la
         if type(remaining) is not int or remaining < 0:
             raise ValueError("Invalid file size")
         progress(str(rel))
-        dst = target / rel if target is not None else None
+        dst = target / rel if target is not None and rel.parts[0] in folders else None
         out = None
         created = False
         try:
@@ -156,7 +158,7 @@ def verify(archive, password, progress=lambda msg: None, cancelled=lambda: False
         header, key = _open_header(inp, password)
         return _walk(inp,key,header,progress=progress,cancelled=cancelled)[2]
 
-def restore(archive, target, password, progress=lambda msg: None, cancelled=lambda: False):
+def restore(archive, target, password, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS):
     target = Path(target)
     if not target.is_dir():
         raise ValueError("Select shared storage")
@@ -165,5 +167,5 @@ def restore(archive, target, password, progress=lambda msg: None, cancelled=lamb
         header, key = _open_header(inp, password)
         _walk(inp,key,header,progress=lambda p: progress("Verifying: "+p),cancelled=cancelled)
         inp.seek(24)
-        copied, skipped, _ = _walk(inp,key,header,target,progress,cancelled)
+        copied, skipped, _ = _walk(inp,key,header,target,progress,cancelled,folders)
     return copied, skipped
