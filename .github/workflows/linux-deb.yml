@@ -6,6 +6,10 @@ on:
     paths:
       - "windows-app/**"
       - ".github/workflows/linux-deb.yml"
+  pull_request:
+    paths:
+      - "windows-app/**"
+      - ".github/workflows/linux-deb.yml"
   workflow_dispatch:
 
 permissions:
