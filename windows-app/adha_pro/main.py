@@ -8,7 +8,7 @@ from pathlib import Path
 def data_dir() -> Path:
     local = os.environ.get("LOCALAPPDATA")
     base = Path(local) / "ADHA" if local else Path.home() / ".adha"
-    base.mkdir(parents=True, exist_ok=True)
+    base.mkdir(parents=True, exist_ok=True, mode=0o700)
     return base
 
 
@@ -66,6 +66,14 @@ def _report_startup_failure() -> None:
 
 
 def main() -> int:
+    if os.name != "nt":
+        os.umask(0o077)
+    if sys.argv[1:] == ["--version"]:
+        print("ADHA Pro 1.1.0 RC1")
+        return 0
+    if sys.argv[1:] == ["--help"]:
+        print("ADHA Pro: --version | --diagnostics | --watch | --support PATH | --help")
+        return 0
     import logging
     from logging.handlers import RotatingFileHandler
     import threading
