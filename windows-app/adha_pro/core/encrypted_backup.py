@@ -94,7 +94,7 @@ def create(source, archive, password, progress=lambda msg: None, cancelled=lambd
             archive.unlink(missing_ok=True)
         raise
 
-def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS):
+def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS, bytes_progress=lambda done,total: None, total=0):
     index = copied = skipped = count = 0
     seen = set()
     while True:
@@ -102,6 +102,7 @@ def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=la
             raise InterruptedError("Operation cancelled")
         record = read_record(inp,key,header,index)
         index += 1
+        bytes_progress(inp.tell(),total)
         if record == b"E":
             if inp.read(1):
                 raise ValueError("Unexpected trailing data")
@@ -140,6 +141,7 @@ def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=la
                 if out is not None:
                     out.write(block[1:])
                 remaining -= len(block)-1
+                bytes_progress(inp.tell(),total)
             if out is not None:
                 out.close()
                 out = None
@@ -163,14 +165,15 @@ def verify(archive, password, progress=lambda msg: None, cancelled=lambda: False
         header, key = _open_header(inp, password)
         return _walk(inp,key,header,progress=progress,cancelled=cancelled)[2]
 
-def restore(archive, target, password, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS):
+def restore(archive, target, password, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS, bytes_progress=lambda done,total: None):
     target = Path(target)
     if not target.is_dir():
         raise ValueError("Select shared storage")
     # Two authenticated passes on the same open file, without plaintext staging.
     with Path(archive).open("rb") as inp:
         header, key = _open_header(inp, password)
-        _walk(inp,key,header,progress=lambda p: progress("Verifying: "+p),cancelled=cancelled)
+        size = os.fstat(inp.fileno()).st_size
+        _walk(inp,key,header,progress=lambda p: progress("Verifying: "+p),cancelled=cancelled,bytes_progress=lambda done,total: bytes_progress(done,2*size),total=size)
         inp.seek(24)
-        copied, skipped, _ = _walk(inp,key,header,target,progress,cancelled,folders)
+        copied, skipped, _ = _walk(inp,key,header,target,progress,cancelled,folders,lambda done,total: bytes_progress(size+done,2*size),size)
     return copied, skipped
