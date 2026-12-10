@@ -59,6 +59,19 @@ jobs:
           LD_LIBRARY_PATH="$root/python/lib" \
             "$root/python/bin/python3" -c 'import tkinter, customtkinter; from adha_pro.main import main; print("linux launcher imports OK")'
 
+      - name: Install package and test desktop startup
+        run: |
+          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.0.2_amd64.deb
+          root=/usr/lib/adha-pro
+          export PYTHONPATH="$root"
+          export LD_LIBRARY_PATH="$root/python/lib"
+          export TCL_LIBRARY="$root/python/lib/tcl8.6"
+          export TK_LIBRARY="$root/python/lib/tk8.6"
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_linux_usb.py
+          xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); w=AuditorWindow(Services(Path(d.name))); w.after(100, w.destroy); w.mainloop()'
+          adb version
+          fastboot --version
+
       - name: Upload Debian installer
         uses: actions/upload-artifact@v4
         with:
