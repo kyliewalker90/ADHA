@@ -251,6 +251,17 @@ class AuditorWindow(ctk.CTk):
             self.after(0, done)
         threading.Thread(target=work, daemon=True).start()
 
+    def _bytes_progress(self, done, total):
+        import time
+        now = time.monotonic()
+        if done != total and now - getattr(self, "_last_progress", 0) < 0.25:
+            return
+        self._last_progress = now
+        rate = done / max(now - self._transfer_started, 0.01)
+        eta = max(total - done, 0) / max(rate, 1)
+        summary = f"{100*done/max(total,1):.1f}% • {rate/1048576:.1f} MiB/s • ETA {eta:.0f}s"
+        self.after(0, lambda: self.title("ADHA Pro — " + summary))
+
     def _transfer_progress(self, text):
         self.after(0, lambda: self._title.configure(text_color=("#176b59", "#5eead4")))
         self._transfer_count += 1
@@ -341,7 +352,7 @@ class AuditorWindow(ctk.CTk):
             if not folders:
                 messagebox.showerror("Backup", "Select at least one category.")
                 return
-            self._storage_job("Encrypted backup", lambda: f"Encrypted {encrypted_backup.create(root, Path(archive), password, self._transfer_progress, self._cancel_transfer.is_set, folders)} files")
+            self._storage_job("Encrypted backup", lambda: f"Encrypted {encrypted_backup.create(root, Path(archive), password, self._transfer_progress, self._cancel_transfer.is_set, folders, self._bytes_progress)} files")
         def encrypted_restore():
             archive = filedialog.askopenfilename(title="Open encrypted backup", initialdir=str(self.services.backup_dir), filetypes=[("ADHA encrypted backup", "*.adhaenc")])
             if not archive:
@@ -549,19 +560,25 @@ class AuditorWindow(ctk.CTk):
             ctk.CTkButton(self._host, text=label, command=lambda a=args: self._run_logged(["adb", "-s", choice.get(), *a[1:]] if serials and a[1] == "reboot" else a, False)).pack(anchor="w", pady=4)
 
     def _fastboot(self) -> None:
-        ctk.CTkButton(self._host, text="Get device info", command=lambda: self._run_logged(["fastboot", "getvar", "all"], False)).pack(anchor="w", pady=4)
-        ctk.CTkButton(self._host, text="Unlock bootloader", command=lambda: self._confirm_and_run("Unlock bootloader", ["fastboot", "flashing", "unlock"])).pack(anchor="w", pady=4)
-        ctk.CTkButton(self._host, text="Flash image", command=self._flash_dialog).pack(anchor="w", pady=4)
-        ctk.CTkButton(self._host, text="Reboot device", command=lambda: self._run_logged(["fastboot", "reboot"], False)).pack(anchor="w", pady=4)
-
-    def _flash_dialog(self) -> None:
-        path = filedialog.askopenfilename(title="Image to flash")
-        if not path:
+        serials = sorted({d.serial for d in self.station.devices if d.mode.lower() == "fastboot" and d.serial})
+        if not serials:
+            ctk.CTkLabel(self._host, text="Connect a Fastboot device and scan first.").pack(anchor="w")
+            ctk.CTkButton(self._host, text="Scan", command=lambda: (self.scan(), self.after(3000, lambda: self.show("Fastboot") if self._title.cget("text") == "Fastboot" else None))).pack(anchor="w")
             return
-        partition = "boot"
-        if not messagebox.askyesno("Flash image", f"Send fastboot flash {partition} for:\n{path}\n\nThis writes a real device if one is connected."):
-            return
-        self._run_logged(["fastboot", "flash", partition, path], False)
+        choice = ctk.CTkOptionMenu(self._host, values=serials)
+        choice.pack(anchor="w", pady=8)
+        def args(*parts):
+            return ["fastboot", "-s", choice.get(), *parts]
+        ctk.CTkButton(self._host, text="Get device info", command=lambda: self._run_logged(args("getvar", "all"), False)).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Reboot device", command=lambda: self._confirm_and_run("Reboot selected device", args("reboot"))).pack(anchor="w", pady=4)
+        ctk.CTkLabel(self._host, text="Advanced operations can erase data or render a phone unbootable.", wraplength=760).pack(anchor="w", pady=12)
+        ctk.CTkButton(self._host, text="Unlock bootloader", command=lambda: self._confirm_and_run("Unlock bootloader", args("flashing", "unlock"))).pack(anchor="w", pady=4)
+        def flash():
+            serial = choice.get()
+            path = filedialog.askopenfilename(title="Boot image to flash")
+            if path and messagebox.askyesno("Flash boot image", f"Write boot partition on {serial}? This may render the phone unbootable."):
+                self._run_logged(["fastboot", "-s", serial, "flash", "boot", path], False)
+        ctk.CTkButton(self._host, text="Flash boot image", command=flash).pack(anchor="w", pady=4)
 
     def _confirm_mtk(self, title: str, extra: list[str]) -> None:
         if not messagebox.askyesno(title, "This can wipe data or rewrite partitions on a connected phone. Continue?"):
