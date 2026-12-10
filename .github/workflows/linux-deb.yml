@@ -73,6 +73,7 @@ jobs:
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_support.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_transfer.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_resume.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_jobs.py
           adha-pro --support "$RUNNER_TEMP/adha-support.zip"
           xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); w=AuditorWindow(Services(Path(d.name))); w.show("Files"); w.show("Backup & restore"); w.show("Support & diagnostics"); w.show("Dashboard"); w.after(250, w.destroy); w.mainloop()'
           adha-pro --diagnostics > "$RUNNER_TEMP/adha-diagnostics.json"
