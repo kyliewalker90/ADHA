@@ -130,7 +130,7 @@ class AuditorWindow(ctk.CTk):
             row.pack(fill="x", pady=2)
             ctk.CTkLabel(row, text=f"{driver.name}: {driver.status}  {driver.binding}", anchor="w").pack(side="left")
             package_id = DRIVER_PACKAGE.get(driver.id)
-            if package_id and driver.status != "installed":
+            if os.name == "nt" and package_id and driver.status != "installed":
                 ctk.CTkButton(
                     row,
                     text="Install",
@@ -151,7 +151,7 @@ class AuditorWindow(ctk.CTk):
         for device in self.station.devices:
             ctk.CTkLabel(
                 self._host,
-                text=f"{device.mode}  {device.name}  serial {device.serial}  {device.vid}:{device.pid}  {device.com_port}",
+                text=f"{device.mode}  {device.name}  serial {device.serial}  {device.vid}:{device.pid}  {device.com_port}  {device.state}",
                 wraplength=760,
                 justify="left",
             ).pack(anchor="w", pady=4)
@@ -164,6 +164,9 @@ class AuditorWindow(ctk.CTk):
             ).pack(anchor="w", pady=2)
 
     def _installer(self) -> None:
+        if os.name != "nt":
+            ctk.CTkLabel(self._host, text="Linux uses system ADB, Fastboot, libusb and udev rules. Windows INF packages are not applicable.", wraplength=760).pack(anchor="w", pady=8)
+            return
         ctk.CTkLabel(self._host, text=f"Repository: {self.services.repository}", wraplength=760, justify="left").pack(anchor="w", pady=6)
         ctk.CTkLabel(self._host, text=f"Bundled packages: {bundle_dir()}", wraplength=760, justify="left").pack(anchor="w", pady=(0, 8))
         for package_id, label in (
@@ -232,6 +235,10 @@ class AuditorWindow(ctk.CTk):
         self._package_job(package_id, False)
 
     def _repair(self) -> None:
+        if os.name != "nt":
+            ctk.CTkLabel(self._host, text="Reconnect the device after installing the Debian package. Check USB access in Devices. Do not run the desktop app as root.", wraplength=760).pack(anchor="w", pady=8)
+            ctk.CTkButton(self._host, text="Rescan", command=self.scan).pack(anchor="w")
+            return
         result = evaluate(self.station)
         if not result.conflicts:
             ctk.CTkLabel(self._host, text="No conflicts from the last scan.").pack(anchor="w")
