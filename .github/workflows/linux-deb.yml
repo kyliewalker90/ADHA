@@ -39,7 +39,7 @@ jobs:
 
       - name: Verify installed launcher and GUI runtime
         run: |
-          set -eu
+          set -eux
           pkg=public/adha-pro_1.0.2_amd64.deb
           test "$(dpkg-deb -f "$pkg" Package)" = "adha-pro"
           test "$(dpkg-deb -f "$pkg" Architecture)" = "amd64"
@@ -47,15 +47,15 @@ jobs:
           dpkg-deb -x "$pkg" "$RUNNER_TEMP/adha-unpack"
           root="$RUNNER_TEMP/adha-unpack/usr/lib/adha-pro"
           test -x "$root/python/bin/python3"
-          test -f "$root/python/lib/tcl8.6/init.tcl"
-          test -f "$root/python/lib/tk8.6/tk.tcl"
+          test -f "$root/python/lib/tcl9.0/init.tcl"
+          test -f "$root/python/lib/tk9.0/tk.tcl"
           test -f "$RUNNER_TEMP/adha-unpack/usr/share/applications/adha-pro.desktop"
           test -f "$RUNNER_TEMP/adha-unpack/usr/lib/udev/rules.d/99-adha-android.rules"
-          grep -q 'tcl8.6' "$RUNNER_TEMP/adha-unpack/usr/bin/adha-pro"
-          grep -q 'tk8.6' "$RUNNER_TEMP/adha-unpack/usr/bin/adha-pro"
+          grep -q 'tcl9.0' "$RUNNER_TEMP/adha-unpack/usr/bin/adha-pro"
+          grep -q 'tk9.0' "$RUNNER_TEMP/adha-unpack/usr/bin/adha-pro"
           PYTHONPATH="$root" PYTHONNOUSERSITE=1 \
-          TCL_LIBRARY="$root/python/lib/tcl8.6" \
-          TK_LIBRARY="$root/python/lib/tk8.6" \
+          TCL_LIBRARY="$root/python/lib/tcl9.0" \
+          TK_LIBRARY="$root/python/lib/tk9.0" \
           LD_LIBRARY_PATH="$root/python/lib" \
             "$root/python/bin/python3" -c 'import tkinter, customtkinter; from adha_pro.main import main; print("linux launcher imports OK")'
 
@@ -65,10 +65,10 @@ jobs:
           root=/usr/lib/adha-pro
           export PYTHONPATH="$root"
           export LD_LIBRARY_PATH="$root/python/lib"
-          export TCL_LIBRARY="$root/python/lib/tcl8.6"
-          export TK_LIBRARY="$root/python/lib/tk8.6"
+          export TCL_LIBRARY="$root/python/lib/tcl9.0"
+          export TK_LIBRARY="$root/python/lib/tk9.0"
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_linux_usb.py
-          xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); w=AuditorWindow(Services(Path(d.name))); w.after(100, w.destroy); w.mainloop()'
+          xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); w=AuditorWindow(Services(Path(d.name))); w.after(250, w.destroy); w.mainloop()'
           adb version
           fastboot --version
 
