@@ -47,6 +47,7 @@ class AuditorWindow(ctk.CTk):
         super().__init__()
         self.services = services
         self._storage_busy = False
+        self._cancel_transfer = threading.Event()
         self._storage_root = None
         self._storage_current = None
         self.station = Station()
@@ -197,8 +198,11 @@ class AuditorWindow(ctk.CTk):
             messagebox.showinfo(title, "Another transfer is running.")
             return
         self._storage_busy = True
+        self._cancel_transfer.clear()
         status = ctk.CTkLabel(self._host, text="Working…")
         status.pack(anchor="w", pady=8)
+        cancel = ctk.CTkButton(self._host, text="Cancel encrypted operation", command=self._cancel_transfer.set)
+        cancel.pack(anchor="w", pady=4)
         def work():
             try:
                 result = job()
@@ -207,12 +211,20 @@ class AuditorWindow(ctk.CTk):
                 ok, note = False, str(exc)
             def done():
                 self._storage_busy = False
+                self.title("Android Driver Health Auditor Pro")
+                self._title.configure(text_color=("#17283e", "#e2e8f0"))
                 self.services.logs.add("activity" if ok else "error", title + ": " + note)
                 if status.winfo_exists():
                     status.configure(text=note)
+                if cancel.winfo_exists():
+                    cancel.destroy()
                 (messagebox.showinfo if ok else messagebox.showerror)(title, note)
             self.after(0, done)
         threading.Thread(target=work, daemon=True).start()
+
+    def _transfer_progress(self, text):
+        self.after(0, lambda: self._title.configure(text_color=("#176b59", "#5eead4")))
+        self.after(0, lambda: self.title("ADHA Pro — " + text[-100:]))
 
     def _files(self):
         from adha_pro.core.storage import mounts, copy_new
@@ -282,14 +294,21 @@ class AuditorWindow(ctk.CTk):
             if len(password) < 12 or password != simpledialog.askstring("Confirm password", "Repeat password", show="*"):
                 messagebox.showerror("Backup", "Passwords must match and contain at least 12 characters.")
                 return
-            self._storage_job("Encrypted backup", lambda: f"Encrypted {encrypted_backup.create(root, Path(archive), password)} files")
+            self._storage_job("Encrypted backup", lambda: f"Encrypted {encrypted_backup.create(root, Path(archive), password, self._transfer_progress, self._cancel_transfer.is_set)} files")
         def encrypted_restore():
             archive = filedialog.askopenfilename(title="Open encrypted backup", filetypes=[("ADHA encrypted backup", "*.adhaenc")])
             if not archive:
                 return
             password = simpledialog.askstring("Decrypt backup", "Enter backup password", show="*")
-            if password and messagebox.askyesno("Restore", f"Restore to {root}? Existing files will be skipped. Temporary decrypted files are used during verification."):
-                self._storage_job("Encrypted restore", lambda: "Copied %s files; skipped %s existing files" % encrypted_backup.restore(Path(archive), root, password))
+            if password and messagebox.askyesno("Restore", f"Restore to {root}? Existing files will be skipped. The archive is authenticated before files are written."):
+                self._storage_job("Encrypted restore", lambda: "Copied %s files; skipped %s existing files" % encrypted_backup.restore(Path(archive), root, password, self._transfer_progress, self._cancel_transfer.is_set))
+        def encrypted_verify():
+            archive = filedialog.askopenfilename(title="Verify encrypted backup", filetypes=[("ADHA encrypted backup", "*.adhaenc")])
+            if archive:
+                password = simpledialog.askstring("Verify backup", "Enter backup password", show="*")
+                if password:
+                    self._storage_job("Verify backup", lambda: f"Authenticated {encrypted_backup.verify(Path(archive), password, self._transfer_progress, self._cancel_transfer.is_set)} files")
+        ctk.CTkButton(self._host, text="Verify encrypted backup", command=encrypted_verify, height=42).pack(anchor="w", pady=8)
         ctk.CTkLabel(self._host, text="Encrypted backups • AES-256-GCM • Password required", font=ctk.CTkFont(size=18, weight="bold")).pack(anchor="w", pady=(16,4))
         ctk.CTkButton(self._host, text="Create encrypted backup", command=encrypted_create, height=42).pack(anchor="w", pady=8)
         ctk.CTkButton(self._host, text="Restore encrypted backup", command=encrypted_restore, height=42).pack(anchor="w", pady=8)
