@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import ctypes.util
+from pathlib import Path
 import platform
 import shutil
 import subprocess
@@ -89,7 +91,7 @@ def environment_probe() -> Environment:
         is_admin=is_admin(),
         signature_enforcement=signature_enforced(),
         usbdk_service=usbdk,
-        libusb_ok=usbdk == "running",
+        libusb_ok=bool(ctypes.util.find_library("usb-1.0")) if sys.platform.startswith("linux") else usbdk == "running",
         os_name=f"{platform.system()} {platform.release()}",
         build=platform.version(),
         cpu=platform.processor() or platform.machine(),
@@ -124,7 +126,7 @@ def device_probe() -> list[Device]:
     if shutil.which("fastboot"):
         _code, text = run_cmd(["fastboot", "devices"])
         devices.extend(_parse_fastboot(text))
-    devices.extend(_wmi_special_modes())
+    devices.extend(_linux_usb_devices() if sys.platform.startswith("linux") else _wmi_special_modes())
     return devices
 
 
@@ -155,6 +157,31 @@ def _parse_fastboot(text: str) -> list[Device]:
         parts = line.split()
         if len(parts) >= 2 and parts[1] == "fastboot":
             found.append(Device("fastboot", "Fastboot device", "", "", "", parts[0], "unknown", "18D1", "4EE0", "", "fastboot"))
+    return found
+
+
+def _linux_usb_devices(root: Path = Path("/sys/bus/usb/devices"), dev_root: Path = Path("/dev/bus/usb")) -> list[Device]:
+    """Observe USB descriptors without opening or modifying a phone."""
+    found = []
+    def read(folder, name):
+        try:
+            return (folder / name).read_text().strip()
+        except OSError:
+            return ""
+    for folder in sorted(root.glob("*")):
+        vid, pid = read(folder, "idVendor").upper(), read(folder, "idProduct").upper()
+        if vid == "0E8D" and pid in {"2000", "0003", "2001"}:
+            mode, name = "mtk-preloader", "MediaTek USB service device"
+        elif (vid, pid) == ("05C6", "9008"):
+            mode, name = "edl", "Qualcomm QDLoader 9008"
+        elif vid == "04E8":
+            mode, name = "usb", "Samsung USB device"
+        else:
+            continue
+        bus, number = read(folder, "busnum"), read(folder, "devnum")
+        node = dev_root / bus.zfill(3) / number.zfill(3)
+        state = "accessible" if bus and number and os.access(node, os.R_OK | os.W_OK) else "USB access unavailable"
+        found.append(Device(mode, name, read(folder, "product"), read(folder, "manufacturer"), "", read(folder, "serial") or folder.name, "unknown", vid, pid, str(node), state))
     return found
 
 
@@ -270,12 +297,14 @@ def classify_drivers(pnputil_text: str, driverquery_text: str) -> list[Driver]:
 
 def scan_station() -> tuple[Station, str]:
     if os.name != "nt":
-        note = "Scanned bundled ADB, Fastboot, and udev rules."
+        note = "Scanned ADB, Fastboot and Linux USB sysfs descriptors."
     else:
         note = "Scanned pnputil, driverquery, and WMI."
     raw = collect_raw()
     extra = _extra_adb(raw.driverquery_text + raw.pnputil_text)
     drivers = classify_drivers(raw.pnputil_text, raw.driverquery_text)
+    if sys.platform.startswith("linux"):
+        drivers = [d for d in drivers if d.id in {"adb", "fastboot"}]
     _mark_platform_tools(drivers)
     station = Station(
         drivers=drivers,
@@ -304,8 +333,10 @@ def _mark_platform_tools(drivers: list[Driver]) -> None:
                 continue
             driver.status = "installed"
             driver.provider = "platform-tools"
-            driver.signature = "signed"
-            driver.version = "36"
+            driver.signature = "na"
+            code, output = run_cmd([found, "version" if binary == "adb" else "--version"])
+            driver.status = "installed" if code == 0 else "conflict"
+            driver.version = _version_token(output) if code == 0 else "—"
             driver.binding = found
             driver.inf = "udev"
 
