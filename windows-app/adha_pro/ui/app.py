@@ -78,6 +78,7 @@ class AuditorWindow(ctk.CTk):
             "Fastboot",
             "Reports",
             "Activity",
+            "Support & diagnostics",
             "Settings",
         ):
             ctk.CTkButton(self._nav, text=name, anchor="w", height=36, corner_radius=8, fg_color="transparent", hover_color=("#c5d5e5", "#243750"), text_color=("#17283e", "#e2e8f0"), command=lambda n=name: self.show(n)).pack(fill="x", padx=12, pady=3)
@@ -116,6 +117,7 @@ class AuditorWindow(ctk.CTk):
             "Fastboot": self._fastboot,
             "Reports": self._reports,
             "Activity": self._activity,
+            "Support & diagnostics": self._support,
             "Settings": self._settings,
         }[name]
         renderer()
@@ -218,6 +220,8 @@ class AuditorWindow(ctk.CTk):
                 result = job()
                 ok, note = True, str(result)
             except Exception as exc:
+                import logging
+                logging.exception("Storage operation failed: %s", title)
                 ok, note = False, str(exc)
             def done():
                 self._storage_busy = False
@@ -576,6 +580,19 @@ class AuditorWindow(ctk.CTk):
                     ctk.CTkLabel(results, text=line[:500], wraplength=760, justify="left").pack(anchor="w", pady=3)
         query.bind("<KeyRelease>", render)
         render()
+
+    def _support(self):
+        import webbrowser
+        from adha_pro.diagnostics.support import export_support
+        ctk.CTkLabel(self._host, text="Troubleshooting & support", font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(self._host, text="Unlock your phone, select File Transfer, and open its storage in your desktop file manager. For ADB, enable debugging and approve the phone prompt.", wraplength=760, justify="left").pack(anchor="w", pady=8)
+        ctk.CTkLabel(self._host, text="Export recent events, runtime exceptions, startup errors and USB diagnostics. Redaction is best effort. Review the ZIP before sharing.", wraplength=760, justify="left").pack(anchor="w", pady=8)
+        def save():
+            path = filedialog.asksaveasfilename(defaultextension=".zip", filetypes=[("Support archive", "*.zip")])
+            if path:
+                self._storage_job("Support export", lambda: export_support(Path(path), self.station, self.services.logs, self.services.data_dir))
+        ctk.CTkButton(self._host, text="Save diagnostic ZIP", command=save, height=42).pack(anchor="w", pady=8)
+        ctk.CTkButton(self._host, text="Open issue tracker", command=lambda: webbrowser.open("https://github.com/kyliewalker90/ADHA/issues")).pack(anchor="w", pady=8)
 
     def _settings(self) -> None:
         appearance = ctk.CTkOptionMenu(self._host, values=["dark", "light", "system"], command=ctk.set_appearance_mode)
