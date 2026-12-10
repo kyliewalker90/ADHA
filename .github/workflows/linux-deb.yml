@@ -75,9 +75,11 @@ jobs:
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_resume.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_jobs.py
           adha-pro --support "$RUNNER_TEMP/adha-support.zip"
-          xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); w=AuditorWindow(Services(Path(d.name))); w.show("Files"); w.show("Backup & restore"); w.show("Support & diagnostics"); w.show("Dashboard"); w.after(250, w.destroy); w.mainloop()'
+          xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); Path(d.name,"onboarding-seen").touch(); w=AuditorWindow(Services(Path(d.name))); [w.show(p) for p in ("Devices","Files","Transfers","Backup & restore","ADB","Fastboot","Activity","Support & diagnostics","Settings","Dashboard")]; w.after(250, w.destroy); w.mainloop()'
           adha-pro --diagnostics > "$RUNNER_TEMP/adha-diagnostics.json"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["station"]["env"]["os_name"].startswith("Linux")' "$RUNNER_TEMP/adha-diagnostics.json"
+          unzip -t "$RUNNER_TEMP/adha-support.zip"
+          sha256sum public/adha-pro_1.1.0~rc1_amd64.deb > public/SHA256SUMS
           adb version
           fastboot --version
 
@@ -94,6 +96,8 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: adha-pro-deb-amd64
-          path: public/adha-pro_1.1.0~rc1_amd64.deb
+          path: |
+            public/adha-pro_1.1.0~rc1_amd64.deb
+            public/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
