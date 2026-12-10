@@ -2,7 +2,6 @@
 import os
 import json
 import struct
-import tempfile
 from pathlib import Path
 from Crypto.Cipher import AES
 from Crypto.Protocol.KDF import scrypt
@@ -37,7 +36,7 @@ def read_record(inp, key, header, index):
     cipher.update(header + struct.pack(">Q", index))
     return cipher.decrypt_and_verify(exact(size), tag)
 
-def create(source, archive, password):
+def create(source, archive, password, progress=lambda msg: None, cancelled=lambda: False):
     source, archive = Path(source), Path(archive)
     if not source.is_dir():
         raise ValueError("Select shared storage")
@@ -58,6 +57,9 @@ def create(source, archive, password):
                 for path in sorted(folder.rglob("*")):
                     if path.is_symlink() or not path.is_file():
                         continue
+                    if cancelled():
+                        raise InterruptedError("Backup cancelled")
+                    progress(str(path.relative_to(source)))
                     size = path.stat().st_size
                     meta = json.dumps({"path":path.relative_to(source).as_posix(),"size":size}).encode()
                     write_record(out,key,header,index,b"M"+meta)
@@ -65,6 +67,8 @@ def create(source, archive, password):
                     with path.open("rb") as inp:
                         remaining = size
                         while remaining:
+                            if cancelled():
+                                raise InterruptedError("Backup cancelled")
                             block = inp.read(min(CHUNK,remaining))
                             if not block:
                                 raise IOError("Source changed during backup")
@@ -83,56 +87,83 @@ def create(source, archive, password):
             archive.unlink(missing_ok=True)
         raise
 
-def restore(archive, target, password):
+def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=lambda: False):
+    index = copied = skipped = count = 0
+    seen = set()
+    while True:
+        if cancelled():
+            raise InterruptedError("Operation cancelled")
+        record = read_record(inp,key,header,index)
+        index += 1
+        if record == b"E":
+            if inp.read(1):
+                raise ValueError("Unexpected trailing data")
+            return copied, skipped, count
+        if not record.startswith(b"M"):
+            raise ValueError("Invalid file record")
+        meta = json.loads(record[1:])
+        rel = Path(meta["path"])
+        if rel.is_absolute() or ".." in rel.parts or len(rel.parts)<2 or rel.parts[0] not in FOLDERS or rel in seen:
+            raise ValueError("Unsafe or duplicate path")
+        seen.add(rel)
+        remaining = meta["size"]
+        if type(remaining) is not int or remaining < 0:
+            raise ValueError("Invalid file size")
+        progress(str(rel))
+        dst = target / rel if target is not None else None
+        out = None
+        created = False
+        try:
+            if dst is not None:
+                if not dst.resolve().is_relative_to(target.resolve()):
+                    raise ValueError("Unsafe destination path")
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    out = dst.open("xb")
+                    created = True
+                except FileExistsError:
+                    skipped += 1
+            while remaining:
+                if cancelled():
+                    raise InterruptedError("Operation cancelled")
+                block = read_record(inp,key,header,index)
+                index += 1
+                if not block.startswith(b"D") or not 0 < len(block)-1 <= remaining:
+                    raise ValueError("Invalid data record")
+                if out is not None:
+                    out.write(block[1:])
+                remaining -= len(block)-1
+            if out is not None:
+                out.close()
+                out = None
+                copied += 1
+            count += 1
+        except Exception:
+            if out is not None:
+                out.close()
+            if created:
+                dst.unlink(missing_ok=True)
+            raise
+
+def _open_header(inp, password):
+    header = inp.read(24)
+    if len(header) != 24 or not header.startswith(MAGIC):
+        raise ValueError("Not an ADHA encrypted backup")
+    return header, key_for(password, header[8:])
+
+def verify(archive, password, progress=lambda msg: None, cancelled=lambda: False):
+    with Path(archive).open("rb") as inp:
+        header, key = _open_header(inp, password)
+        return _walk(inp,key,header,progress=progress,cancelled=cancelled)[2]
+
+def restore(archive, target, password, progress=lambda msg: None, cancelled=lambda: False):
     target = Path(target)
     if not target.is_dir():
         raise ValueError("Select shared storage")
-    copied = skipped = 0
-    # Authenticate the entire archive before writing to the phone.
-    with tempfile.TemporaryDirectory(prefix="adha-restore-") as tmp, Path(archive).open("rb") as inp:
-        root = Path(tmp)
-        header = inp.read(24)
-        if len(header) != 24 or not header.startswith(MAGIC):
-            raise ValueError("Not an ADHA encrypted backup")
-        key = key_for(password, header[8:])
-        index = 0
-        paths = []
-        seen = set()
-        while True:
-            record = read_record(inp,key,header,index)
-            index += 1
-            if record == b"E":
-                if inp.read(1):
-                    raise ValueError("Unexpected trailing data")
-                break
-            if not record.startswith(b"M"):
-                raise ValueError("Invalid file record")
-            meta = json.loads(record[1:])
-            rel = Path(meta["path"])
-            if rel.is_absolute() or ".." in rel.parts or len(rel.parts)<2 or rel.parts[0] not in FOLDERS or rel in seen:
-                raise ValueError("Unsafe or duplicate path")
-            seen.add(rel)
-            remaining = meta["size"]
-            if type(remaining) is not int or remaining < 0:
-                raise ValueError("Invalid file size")
-            path = root / rel
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("xb") as out:
-                while remaining:
-                    block = read_record(inp,key,header,index)
-                    index += 1
-                    if not block.startswith(b"D") or not 0 < len(block)-1 <= remaining:
-                        raise ValueError("Invalid data record")
-                    out.write(block[1:])
-                    remaining -= len(block)-1
-            paths.append(rel)
-        for rel in paths:
-            if not (target/rel).resolve().is_relative_to(target.resolve()):
-                raise ValueError("Unsafe destination path")
-        for rel in paths:
-            try:
-                copy_new(root/rel,target/rel)
-                copied += 1
-            except FileExistsError:
-                skipped += 1
+    # Two authenticated passes on the same open file, without plaintext staging.
+    with Path(archive).open("rb") as inp:
+        header, key = _open_header(inp, password)
+        _walk(inp,key,header,progress=lambda p: progress("Verifying: "+p),cancelled=cancelled)
+        inp.seek(24)
+        copied, skipped, _ = _walk(inp,key,header,target,progress,cancelled)
     return copied, skipped
