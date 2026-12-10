@@ -298,8 +298,15 @@ class AuditorWindow(ctk.CTk):
             source = filedialog.askdirectory(title="Select backup containing manifest.json", initialdir=str(self.services.backup_dir))
             if source and messagebox.askyesno("Restore", f"Restore shared files to {root}? Existing files will be skipped."):
                 self._storage_job("Restore", lambda: "Copied %s files; skipped %s existing files" % restore(Path(source), root))
+        choices = {}
+        for folder in FOLDERS:
+            var = ctk.BooleanVar(value=True)
+            choices[folder] = var
+            ctk.CTkCheckBox(self._host, text=folder, variable=var).pack(anchor="w", pady=2)
+        def selected():
+            return tuple(name for name, var in choices.items() if var.get())
         def encrypted_create():
-            archive = filedialog.asksaveasfilename(title="Save encrypted backup", defaultextension=".adhaenc", filetypes=[("ADHA encrypted backup", "*.adhaenc")])
+            archive = filedialog.asksaveasfilename(title="Save encrypted backup", initialdir=str(self.services.backup_dir), defaultextension=".adhaenc", filetypes=[("ADHA encrypted backup", "*.adhaenc")])
             if not archive:
                 return
             password = simpledialog.askstring("Encryption password", "Enter a strong password (at least 12 characters).", show="*")
@@ -308,14 +315,19 @@ class AuditorWindow(ctk.CTk):
             if len(password) < 12 or password != simpledialog.askstring("Confirm password", "Repeat password", show="*"):
                 messagebox.showerror("Backup", "Passwords must match and contain at least 12 characters.")
                 return
-            self._storage_job("Encrypted backup", lambda: f"Encrypted {encrypted_backup.create(root, Path(archive), password, self._transfer_progress, self._cancel_transfer.is_set)} files")
+            folders = selected()
+            if not folders:
+                messagebox.showerror("Backup", "Select at least one category.")
+                return
+            self._storage_job("Encrypted backup", lambda: f"Encrypted {encrypted_backup.create(root, Path(archive), password, self._transfer_progress, self._cancel_transfer.is_set, folders)} files")
         def encrypted_restore():
-            archive = filedialog.askopenfilename(title="Open encrypted backup", filetypes=[("ADHA encrypted backup", "*.adhaenc")])
+            archive = filedialog.askopenfilename(title="Open encrypted backup", initialdir=str(self.services.backup_dir), filetypes=[("ADHA encrypted backup", "*.adhaenc")])
             if not archive:
                 return
             password = simpledialog.askstring("Decrypt backup", "Enter backup password", show="*")
             if password and messagebox.askyesno("Restore", f"Restore to {root}? Existing files will be skipped. The archive is authenticated before files are written."):
-                self._storage_job("Encrypted restore", lambda: "Copied %s files; skipped %s existing files" % encrypted_backup.restore(Path(archive), root, password, self._transfer_progress, self._cancel_transfer.is_set))
+                folders = selected()
+                self._storage_job("Encrypted restore", lambda: "Copied %s files; skipped %s existing files" % encrypted_backup.restore(Path(archive), root, password, self._transfer_progress, self._cancel_transfer.is_set, folders))
         def encrypted_verify():
             archive = filedialog.askopenfilename(title="Verify encrypted backup", filetypes=[("ADHA encrypted backup", "*.adhaenc")])
             if archive:
