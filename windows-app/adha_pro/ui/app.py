@@ -121,7 +121,7 @@ class AuditorWindow(ctk.CTk):
         renderer()
 
     def _refresh_devices(self) -> None:
-        if self._title.cget("text") == "Devices":
+        if not self._storage_busy:
             self.scan()
         self.after(5000, self._refresh_devices)
 
@@ -132,9 +132,19 @@ class AuditorWindow(ctk.CTk):
         def work() -> None:
             try:
                 station, note = scan_station()
+                previous = {(d.mode, d.serial, d.vid, d.pid): d for d in self.station.devices}
+                current = {(d.mode, d.serial, d.vid, d.pid): d for d in station.devices}
+                for key in current.keys() - previous.keys():
+                    self.services.logs.add("connection", "Connected: " + current[key].name + " / " + current[key].mode)
+                for key in previous.keys() - current.keys():
+                    self.services.logs.add("connection", "Disconnected: " + previous[key].name + " / " + previous[key].mode)
+                for key in current.keys() & previous.keys():
+                    if current[key].state != previous[key].state:
+                        self.services.logs.add("connection", current[key].name + ": " + current[key].state)
                 self.station = station
-                self.services.logs.add("activity", note)
-                self.after(0, lambda: self.show(self._title.cget("text")) if self._title.cget("text") not in {"Files", "Backup & restore"} else None)
+                if previous != current:
+                    self.services.logs.add("activity", note)
+                self.after(0, lambda: self.show(self._title.cget("text")) if self._title.cget("text") in {"Devices", "Dashboard"} else None)
             except Exception as exc:
                 self.services.logs.add("activity", f"Scan failed: {exc}")
             finally:
@@ -552,8 +562,20 @@ class AuditorWindow(ctk.CTk):
         ctk.CTkButton(self._host, text="Export PDF", command=lambda: save("pdf")).pack(anchor="w", pady=4)
 
     def _activity(self) -> None:
-        for row in self.services.logs.recent(80):
-            ctk.CTkLabel(self._host, text=f"{row['created_at']}  {row['kind']}  {row['message'][:180]}", wraplength=760, justify="left").pack(anchor="w", pady=2)
+        query = ctk.CTkEntry(self._host, placeholder_text="Search recent activity")
+        query.pack(fill="x", pady=8)
+        results = ctk.CTkFrame(self._host, fg_color="transparent")
+        results.pack(fill="x")
+        def render(*_):
+            for child in results.winfo_children():
+                child.destroy()
+            term = query.get().casefold()
+            for row in self.services.logs.recent(200):
+                line = f"{row['created_at']}  {row['kind']}  {row['message']}"
+                if term in line.casefold():
+                    ctk.CTkLabel(results, text=line[:500], wraplength=760, justify="left").pack(anchor="w", pady=3)
+        query.bind("<KeyRelease>", render)
+        render()
 
     def _settings(self) -> None:
         appearance = ctk.CTkOptionMenu(self._host, values=["dark", "light", "system"], command=ctk.set_appearance_mode)
