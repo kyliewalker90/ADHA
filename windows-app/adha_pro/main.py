@@ -66,6 +66,14 @@ def _report_startup_failure() -> None:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--diagnostics"]:
+        import json
+        from dataclasses import asdict
+        from adha_pro.diagnostics.probes import scan_station
+        from adha_pro.core.score import evaluate
+        station, note = scan_station()
+        print(json.dumps({"station": asdict(station), "evaluation": asdict(evaluate(station)), "note": note}, indent=2))
+        return 0
     try:
         _pywin32_dlls()
         from adha_pro.ui.app import AuditorWindow, Services
