@@ -66,6 +66,22 @@ def _report_startup_failure() -> None:
 
 
 def main() -> int:
+    import logging
+    from logging.handlers import RotatingFileHandler
+    import threading
+    handler = RotatingFileHandler(data_dir() / "application.log", maxBytes=2*1024*1024, backupCount=2, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(threadName)s %(message)s")
+    logging.info("ADHA startup; Python %s; OS %s", sys.version.split()[0], sys.platform)
+    def thread_error(args):
+        logging.error("Unhandled worker exception", exc_info=(args.exc_type,args.exc_value,args.exc_traceback))
+    threading.excepthook = thread_error
+    if len(sys.argv) == 3 and sys.argv[1] == "--support":
+        from adha_pro.diagnostics.support import export_support
+        from adha_pro.diagnostics.probes import scan_station
+        from adha_pro.database.store import LogStore
+        station, _ = scan_station()
+        print(export_support(Path(sys.argv[2]), station, LogStore(data_dir() / "adha.sqlite"), data_dir()))
+        return 0
     if sys.argv[1:] == ["--watch"]:
         import json
         import time
@@ -100,9 +116,11 @@ def main() -> int:
         services = Services(data_dir())
         services.logs.add("activity", "Auditor started")
         window = AuditorWindow(services)
+        window.report_callback_exception = lambda typ, val, tb: logging.error("GUI callback failed", exc_info=(typ,val,tb))
         window.mainloop()
         return 0
     except Exception:
+        logging.exception("Startup failed")
         _report_startup_failure()
         return 1
 
