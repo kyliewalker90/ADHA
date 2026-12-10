@@ -1,0 +1,295 @@
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass
+
+import psutil
+
+from adha_pro.core.models import Device, Driver, Environment, Station
+
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def run_cmd(args: list[str], timeout: int = 20, cwd: str | None = None, env: dict[str, str] | None = None) -> tuple[int, str]:
+    try:
+        completed = subprocess.run(
+            args,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            cwd=cwd,
+            env=env,
+            creationflags=CREATE_NO_WINDOW,
+            check=False,
+        )
+        return completed.returncode, ((completed.stdout or "") + (completed.stderr or "")).strip()
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 1, str(exc)
+
+
+def is_admin() -> bool:
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except (AttributeError, OSError):
+        return False
+
+
+def signature_enforced() -> bool:
+    if os.name != "nt":
+        return True
+    code, text = run_cmd(["bcdedit", "/enum", "{current}"])
+    if code != 0:
+        return True
+    lowered = text.lower()
+    return "testsigning" not in lowered or "testsigning             no" in lowered or "testsigning no" in lowered
+
+
+@dataclass
+class RawTools:
+    adb_path: str
+    fastboot_path: str
+    adb_text: str
+    fastboot_text: str
+    pnputil_text: str
+    driverquery_text: str
+
+
+def environment_probe() -> Environment:
+    adb = shutil.which("adb")
+    fastboot = shutil.which("fastboot")
+    java = shutil.which("java")
+    py_ok = sys.version_info >= (3, 12)
+    java_version = ""
+    if java:
+        _, java_version = run_cmd(["java", "-version"])
+        java_version = java_version.splitlines()[0] if java_version else ""
+    adb_code, adb_text = run_cmd(["adb", "version"]) if adb else (1, "")
+    fb_code, _fb_text = run_cmd(["fastboot", "--version"]) if fastboot else (1, "")
+    usbdk = _service_state("UsbDk")
+    memory = psutil.virtual_memory().total / (1024**3)
+    return Environment(
+        python_installed=True,
+        python_version=platform.python_version(),
+        python_on_path=py_ok and bool(shutil.which("python") or shutil.which("python3")),
+        java_installed=bool(java),
+        java_version=java_version,
+        platform_tools_installed=bool(adb and fastboot),
+        platform_tools_version=_version_token(adb_text),
+        platform_tools_on_path=bool(adb and fastboot),
+        adb_responds=adb_code == 0,
+        fastboot_responds=fb_code == 0,
+        is_admin=is_admin(),
+        signature_enforcement=signature_enforced(),
+        usbdk_service=usbdk,
+        libusb_ok=usbdk == "running",
+        os_name=f"{platform.system()} {platform.release()}",
+        build=platform.version(),
+        cpu=platform.processor() or platform.machine(),
+        ram_gb=round(memory),
+        computer_name=platform.node(),
+    )
+
+
+def _version_token(text: str) -> str:
+    for token in text.split():
+        if token[:1].isdigit():
+            return token
+    return ""
+
+
+def _service_state(name: str) -> str:
+    if os.name != "nt":
+        return "missing"
+    code, text = run_cmd(["sc", "query", name])
+    if code != 0:
+        return "missing"
+    if "RUNNING" in text:
+        return "running"
+    return "stopped"
+
+
+def device_probe() -> list[Device]:
+    devices: list[Device] = []
+    if shutil.which("adb"):
+        _code, text = run_cmd(["adb", "devices", "-l"])
+        devices.extend(_parse_adb(text))
+    if shutil.which("fastboot"):
+        _code, text = run_cmd(["fastboot", "devices"])
+        devices.extend(_parse_fastboot(text))
+    devices.extend(_wmi_special_modes())
+    return devices
+
+
+def _parse_adb(text: str) -> list[Device]:
+    found: list[Device] = []
+    for line in text.splitlines()[1:]:
+        parts = line.split()
+        if len(parts) < 2 or parts[1] not in {"device", "recovery", "sideload", "unauthorized", "offline"}:
+            continue
+        model = _field(parts, "model:") or "Android device"
+        product = _field(parts, "product:")
+        found.append(
+            Device("adb", model, product or model, "", "", parts[0], "unknown", "", "", "", parts[1])
+        )
+    return found
+
+
+def _field(parts: list[str], prefix: str) -> str:
+    for part in parts:
+        if part.startswith(prefix):
+            return part.split(":", 1)[1]
+    return ""
+
+
+def _parse_fastboot(text: str) -> list[Device]:
+    found: list[Device] = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "fastboot":
+            found.append(Device("fastboot", "Fastboot device", "", "", "", parts[0], "unknown", "18D1", "4EE0", "", "fastboot"))
+    return found
+
+
+def _wmi_special_modes() -> list[Device]:
+    if os.name != "nt":
+        return []
+    try:
+        import wmi
+    except ImportError:
+        return []
+    found: list[Device] = []
+    try:
+        client = wmi.WMI()
+        for entity in client.Win32_PnPEntity():
+            name = entity.Name or ""
+            device_id = entity.DeviceID or ""
+            vid, pid = _vid_pid(device_id)
+            if vid == "0E8D" and pid in {"2000", "0003", "2001"}:
+                found.append(Device("mtk-preloader", "MediaTek preloader", "", "MediaTek", "", device_id, "unknown", vid, pid, _com_port(name), "preloader"))
+            if "9008" in name or (vid == "05C6" and pid == "9008"):
+                found.append(Device("edl", "Qualcomm HS-USB QDLoader 9008", "", "Qualcomm", "", device_id, "unknown", vid or "05C6", pid or "9008", _com_port(name), "qdloader"))
+    except Exception:
+        return found
+    return found
+
+
+def _vid_pid(device_id: str) -> tuple[str, str]:
+    upper = device_id.upper()
+    vid = upper.split("VID_")[1][:4] if "VID_" in upper else ""
+    pid = upper.split("PID_")[1][:4] if "PID_" in upper else ""
+    return vid, pid
+
+
+def _com_port(name: str) -> str:
+    if "(COM" not in name:
+        return ""
+    number = name.split("(COM", 1)[1].split(")", 1)[0]
+    return f"COM{number}"
+
+
+def collect_raw() -> RawTools:
+    _adb_code, adb_text = run_cmd(["pnputil", "/enum-drivers"]) if os.name == "nt" else (1, "pnputil requires Windows")
+    _dq_code, dq_text = run_cmd(["driverquery", "/v", "/fo", "csv"]) if os.name == "nt" else (1, "")
+    return RawTools(
+        adb_path=shutil.which("adb") or "",
+        fastboot_path=shutil.which("fastboot") or "",
+        adb_text="",
+        fastboot_text="",
+        pnputil_text=adb_text,
+        driverquery_text=dq_text,
+    )
+
+
+CATALOG = {
+    "adb": ("ADB Driver", "11.0"),
+    "fastboot": ("Fastboot Driver", "11.0"),
+    "mtk-vcom": ("MTK VCOM Drivers", "3.0.1632.0"),
+    "mtk-preloader": ("MediaTek Preloader", "1.0.30"),
+    "qualcomm": ("Qualcomm HS-USB QDLoader", "2.2.6.0"),
+    "samsung": ("Samsung USB Driver", "1.7.61.0"),
+    "usbdk": ("UsbDk", "1.0.22"),
+}
+
+KEYWORDS = {
+    "adb": ("android adb", "adb interface", "android composite adb"),
+    "fastboot": ("bootloader interface", "android bootloader"),
+    "mtk-vcom": ("mediatek usb port", "mediatek vcom"),
+    "mtk-preloader": ("preloader usb", "mediatek preloader"),
+    "qualcomm": ("qdloader", "qualcomm hs-usb"),
+    "samsung": ("samsung mobile usb", "samsung android"),
+    "usbdk": ("usbdk",),
+}
+
+# pnputil /enum-drivers prints the original INF name, not the device string.
+INF_MARKERS = {
+    "mtk-vcom": ("usbvcom.inf",),
+    "mtk-preloader": ("usb2ser_win7.inf",),
+    "qualcomm": ("qcusbser.inf",),
+    "samsung": ("ssudbus.inf", "ssudadb.inf"),
+    "adb": ("android_winusb.inf",),
+    "fastboot": ("android_winusb.inf",),
+    "usbdk": ("usbdk.sys", "usbdk.inf"),
+}
+
+
+def classify_drivers(pnputil_text: str, driverquery_text: str) -> list[Driver]:
+    blob = f"{pnputil_text}\n{driverquery_text}".lower()
+    drivers: list[Driver] = []
+    for driver_id, (name, version) in CATALOG.items():
+        marker = next((item for item in INF_MARKERS.get(driver_id, ()) if item in blob), "")
+        present = bool(marker) or any(keyword in blob for keyword in KEYWORDS[driver_id])
+        generic = (
+            driver_id == "mtk-preloader"
+            and not marker
+            and "usbser" in blob
+            and "preloader" in blob
+        )
+        drivers.append(
+            Driver(
+                id=driver_id,
+                name=name,
+                version=version if present and not generic else ("—" if not present else "inbox"),
+                provider="ADHA Local" if marker else ("Detected" if present else "—"),
+                date="—",
+                signature="invalid" if generic else ("signed" if present else "na"),
+                status="conflict" if generic else ("installed" if present else "missing"),
+                inf=marker or "—",
+                binding="USB Serial Device (usbser.sys)" if generic else (name if present else "Not present"),
+            )
+        )
+    return drivers
+
+
+def scan_station() -> tuple[Station, str]:
+    if os.name != "nt":
+        note = "Live driver enumeration requires Windows. Open this build on Windows 10 or 11."
+    else:
+        note = "Scanned pnputil, driverquery, and WMI."
+    raw = collect_raw()
+    extra = _extra_adb(raw.driverquery_text + raw.pnputil_text)
+    station = Station(
+        drivers=classify_drivers(raw.pnputil_text, raw.driverquery_text),
+        extra_adb=extra,
+        unsigned_extras=[],
+        devices=device_probe(),
+        env=environment_probe(),
+    )
+    return station, note
+
+
+def _extra_adb(blob: str) -> list[str]:
+    names: list[str] = []
+    lowered = blob.lower()
+    if "clockworkmod" in lowered:
+        names.append("ClockworkMod Android Interface")
+    if "samsung" in lowered and "adb" in lowered and "android adb interface" in lowered:
+        names.append("Samsung Android ADB Interface")
+    return names

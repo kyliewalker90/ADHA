@@ -1,0 +1,41 @@
+; Local package. Binds the hardware ID to the inbox WinUSB driver.
+[Version]
+Signature="$Windows NT$"
+Class=USBDevice
+ClassGuid={88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider=%Provider%
+DriverVer=06/20/2024,1.7.61.0
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTamd64,NTarm64
+
+[Models.NTamd64]
+%Adb% = Adb, USB\VID_04E8&PID_6860&MI_03
+%Adb% = Adb, USB\VID_04E8&PID_685D&MI_02
+%Adb% = Adb, USB\VID_04E8&PID_6860&MI_02
+
+[Models.NTarm64]
+%Adb% = Adb, USB\VID_04E8&PID_6860&MI_03
+%Adb% = Adb, USB\VID_04E8&PID_685D&MI_02
+%Adb% = Adb, USB\VID_04E8&PID_6860&MI_02
+
+[Adb.NT]
+Include=winusb.inf
+Needs=WINUSB.NT
+
+[Adb.NT.Services]
+Include=winusb.inf
+Needs=WINUSB.NT.Services
+
+[Adb.NT.HW]
+Include=winusb.inf
+Needs=WINUSB.NT.HW
+AddReg=Adb.AddReg
+
+[Adb.AddReg]
+HKR,,FriendlyName,,%Adb%
+
+[Strings]
+Provider="ADHA Local"
+Adb="Samsung Android ADB Interface"

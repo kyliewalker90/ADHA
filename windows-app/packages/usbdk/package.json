@@ -1,0 +1,8 @@
+{
+  "id": "usbdk",
+  "name": "UsbDk package",
+  "version": "1.0.22",
+  "source": "local",
+  "infs": ["UsbDk_1.0.22_x64.msi"],
+  "note": "UsbDk Runtime Library 1.0.22, Apache-2.0, daynix. Install runs msiexec /i UsbDk_1.0.22_x64.msi /qn /norestart."
+}

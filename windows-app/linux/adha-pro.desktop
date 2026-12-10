@@ -1,0 +1,9 @@
+[Desktop Entry]
+Name=ADHA Pro
+Comment=Android Driver Health Auditor
+Exec=adha-pro
+Icon=adha-pro
+Terminal=false
+Type=Application
+Categories=Utility;System;
+StartupNotify=true

@@ -1,0 +1,6 @@
+Traceback (most recent call last):
+  File "C:\Program Files\ADHA Pro\pkgs\adha_pro\main.py", line 52, in main
+    from adha_pro.ui.app import AuditorWindow, Services
+  File "C:\Program Files\ADHA Pro\pkgs\adha_pro\ui\app.py", line 7, in <module>
+    from tkinter import filedialog, messagebox
+ModuleNotFoundError: No module named 'tkinter'

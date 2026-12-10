@@ -1,0 +1,12 @@
+Package: adha-pro
+Version: 1.0.2
+Section: utils
+Priority: optional
+Architecture: amd64
+Depends: libc6
+Maintainer: ADHA Pro <adha@localhost>
+Description: Android Driver Health Auditor Pro
+ Service bench for ADB, Fastboot, and MediaTek phones on Linux.
+ Includes its own Python, Tk, ADB, and Fastboot. python3-tk is not required.
+ Installs a menu launcher and udev rules so the logged-in user can
+ reach MediaTek, Qualcomm, Samsung, and Google devices.

@@ -1,0 +1,36 @@
+{
+  "url": "http://127.0.0.1:8080/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Android Driver Health Auditor Pro",
+      "hasCanvas": false,
+      "bodyTextLen": 2116,
+      "bodyTextHash": "74ee0e713342458ce32d5b4e6df6036b32e2a71c287d8b1b9030abe6a1c193a8",
+      "bodyTextPrefix": "ADHA Driver Health Auditor Pro · service bench Dashboard Devices",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Android Driver Health Auditor Pro",
+      "hasCanvas": false,
+      "bodyTextLen": 1947,
+      "bodyTextHash": "a009da676ca94a6e4c12d0dca1f29b63a2643d96873607614c862a89445e9ba7",
+      "bodyTextPrefix": "ADHA Pro Bench Pixel 8 Pro · flash ready Shop PC · Pixel 7 fastb",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-preview-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-preview.json"
+}

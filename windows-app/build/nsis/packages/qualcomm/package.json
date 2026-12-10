@@ -1,0 +1,10 @@
+{
+  "id": "qualcomm",
+  "name": "Qualcomm package",
+  "version": "2.2.6.0",
+  "source": "local",
+  "infs": [
+    "qcusbser.inf"
+  ],
+  "note": "qcusbser.inf. VID 05C6 PID 9008 binds to inbox usbser.sys."
+}

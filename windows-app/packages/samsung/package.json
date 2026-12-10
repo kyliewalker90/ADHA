@@ -1,0 +1,11 @@
+{
+  "id": "samsung",
+  "name": "Samsung package",
+  "version": "1.7.61.0",
+  "source": "local",
+  "infs": [
+    "ssudbus.inf",
+    "ssudadb.inf"
+  ],
+  "note": "ssudbus.inf and ssudadb.inf. VID 04E8 binds to inbox WinUSB. Odin still prefers Samsung's signed bus driver if this binding is not enough."
+}

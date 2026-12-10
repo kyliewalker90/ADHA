@@ -1,0 +1,402 @@
+from __future__ import annotations
+
+import os
+import shutil
+import threading
+from pathlib import Path
+from tkinter import filedialog, messagebox
+
+import customtkinter as ctk
+
+from adha_pro.core.intelligence import analyze, mtk_ready
+from adha_pro.installers.mtktool import mtk_invocation
+from adha_pro.core.models import Station
+from adha_pro.core.score import evaluate
+from adha_pro.database.store import LogStore
+from adha_pro.diagnostics.probes import run_cmd, scan_station
+from adha_pro.installers.packages import (
+    DRIVER_PACKAGE,
+    FIX_PACKAGE,
+    PACKAGE_INFS,
+    PackageInstaller,
+    bundle_dir,
+    signature_blocked,
+)
+from adha_pro.installers.pathfix import add_user_path
+from adha_pro.reports.exporters import write_html, write_json, write_pdf
+
+
+class Services:
+    def __init__(self, data_dir: Path) -> None:
+        self.data_dir = data_dir
+        self.logs = LogStore(data_dir / "adha.sqlite")
+        self.repository = data_dir / "driver-repository"
+        self.tools_dir = data_dir / "tools"
+        self.backup_dir = data_dir / "backups"
+        self.repository.mkdir(parents=True, exist_ok=True)
+        self.backup_dir.mkdir(parents=True, exist_ok=True)
+        self.installer = PackageInstaller(self.repository, self.tools_dir)
+        for package_id in ("mediatek", "qualcomm", "samsung", "usbdk", "google-usb"):
+            self.installer.copy_local(package_id)
+
+
+class AuditorWindow(ctk.CTk):
+    def __init__(self, services: Services) -> None:
+        ctk.set_appearance_mode("dark")
+        ctk.set_default_color_theme("dark-blue")
+        super().__init__()
+        self.services = services
+        self.station = Station()
+        self.title("Android Driver Health Auditor Pro")
+        self.geometry("1180x760")
+        self.minsize(960, 640)
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        self._nav = ctk.CTkFrame(self, width=220, corner_radius=0)
+        self._nav.grid(row=0, column=0, sticky="nsw")
+        self._body = ctk.CTkFrame(self, fg_color="transparent")
+        self._body.grid(row=0, column=1, sticky="nsew", padx=16, pady=16)
+        self._body.grid_columnconfigure(0, weight=1)
+        self._body.grid_rowconfigure(1, weight=1)
+        ctk.CTkLabel(self._nav, text="ADHA Pro", font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", padx=16, pady=(18, 4))
+        ctk.CTkLabel(self._nav, text="Service bench", text_color="#9aa3ad").pack(anchor="w", padx=16, pady=(0, 12))
+        for name in (
+            "Dashboard",
+            "Devices",
+            "Driver audit",
+            "Installer",
+            "Repair",
+            "MTK toolkit",
+            "ADB",
+            "Fastboot",
+            "Reports",
+            "Activity",
+            "Settings",
+        ):
+            ctk.CTkButton(self._nav, text=name, anchor="w", command=lambda n=name: self.show(n)).pack(fill="x", padx=12, pady=3)
+        self._title = ctk.CTkLabel(self._body, text="Dashboard", font=ctk.CTkFont(size=22, weight="bold"))
+        self._title.grid(row=0, column=0, sticky="w")
+        self._host = ctk.CTkScrollableFrame(self._body)
+        self._host.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
+        self.show("Dashboard")
+        self.after(200, self._present)
+        self.after(400, self.scan)
+
+    def _present(self) -> None:
+        self.deiconify()
+        self.lift()
+        self.focus_force()
+        self.attributes("-topmost", True)
+        self.after(400, lambda: self.attributes("-topmost", False))
+
+    def show(self, name: str) -> None:
+        self._title.configure(text=name)
+        for child in self._host.winfo_children():
+            child.destroy()
+        renderer = {
+            "Dashboard": self._dashboard,
+            "Devices": self._devices,
+            "Driver audit": self._audit,
+            "Installer": self._installer,
+            "Repair": self._repair,
+            "MTK toolkit": self._mtk,
+            "ADB": self._adb,
+            "Fastboot": self._fastboot,
+            "Reports": self._reports,
+            "Activity": self._activity,
+            "Settings": self._settings,
+        }[name]
+        renderer()
+
+    def scan(self) -> None:
+        def work() -> None:
+            station, note = scan_station()
+            self.station = station
+            self.services.logs.add("activity", note)
+            self.after(0, lambda: self.show(self._title.cget("text")))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _dashboard(self) -> None:
+        result = evaluate(self.station)
+        ctk.CTkLabel(self._host, text=f"{result.score}  {result.label}", font=ctk.CTkFont(size=28, weight="bold")).pack(anchor="w", pady=8)
+        ctk.CTkLabel(
+            self._host,
+            text=f"{self.station.env.computer_name}  ·  {self.station.env.os_name}  ·  admin={'yes' if self.station.env.is_admin else 'no'}",
+        ).pack(anchor="w")
+        ctk.CTkButton(self._host, text="Scan", command=self.scan).pack(anchor="w", pady=8)
+        for driver in self.station.drivers:
+            row = ctk.CTkFrame(self._host, fg_color="transparent")
+            row.pack(fill="x", pady=2)
+            ctk.CTkLabel(row, text=f"{driver.name}: {driver.status}  {driver.binding}", anchor="w").pack(side="left")
+            package_id = DRIVER_PACKAGE.get(driver.id)
+            if package_id and driver.status != "installed":
+                ctk.CTkButton(
+                    row,
+                    text="Install",
+                    width=90,
+                    command=lambda pid=package_id: self._package_job(pid, False),
+                ).pack(side="right")
+        advice = analyze(self.station)
+        if advice:
+            ctk.CTkLabel(self._host, text=advice[0].problem, font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(12, 4))
+            for cause in advice[0].likely_causes:
+                ctk.CTkLabel(self._host, text=f"• {cause}", wraplength=760, justify="left").pack(anchor="w")
+
+    def _devices(self) -> None:
+        ctk.CTkButton(self._host, text="Scan USB", command=self.scan).pack(anchor="w", pady=8)
+        if not self.station.devices:
+            ctk.CTkLabel(self._host, text="No ADB, Fastboot, preloader, or QDLoader device reported.").pack(anchor="w")
+            return
+        for device in self.station.devices:
+            ctk.CTkLabel(
+                self._host,
+                text=f"{device.mode}  {device.name}  serial {device.serial}  {device.vid}:{device.pid}  {device.com_port}",
+                wraplength=760,
+                justify="left",
+            ).pack(anchor="w", pady=4)
+
+    def _audit(self) -> None:
+        for driver in self.station.drivers:
+            ctk.CTkLabel(
+                self._host,
+                text=f"{driver.name} | {driver.version} | {driver.provider} | {driver.signature} | {driver.status}",
+            ).pack(anchor="w", pady=2)
+
+    def _installer(self) -> None:
+        ctk.CTkLabel(self._host, text=f"Repository: {self.services.repository}", wraplength=760, justify="left").pack(anchor="w", pady=6)
+        ctk.CTkLabel(self._host, text=f"Bundled packages: {bundle_dir()}", wraplength=760, justify="left").pack(anchor="w", pady=(0, 8))
+        for package_id, label in (
+            ("platform-tools", "Android platform-tools"),
+            ("google-usb", "ADB and Fastboot USB driver"),
+            ("vcom", "MTK VCOM Drivers"),
+            ("mediatek", "MediaTek package"),
+            ("qualcomm", "Qualcomm package"),
+            ("samsung", "Samsung package"),
+            ("usbdk", "UsbDk package"),
+        ):
+            names = PACKAGE_INFS[package_id]
+            present = [name for name in names if any(self.services.repository.rglob(name))]
+            if names:
+                state = "in repository" if len(present) == len(names) else "not in repository"
+                detail = f"{', '.join(names)} — {state}"
+            else:
+                detail = "Downloads the official platform-tools zip from Google."
+            ctk.CTkLabel(self._host, text=label, font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(8, 0))
+            ctk.CTkLabel(self._host, text=detail, wraplength=760, justify="left").pack(anchor="w")
+            if package_id in {"mediatek", "qualcomm", "samsung", "usbdk", "google-usb"}:
+                ctk.CTkButton(
+                    self._host,
+                    text=f"Build local {label}",
+                    command=lambda pid=package_id: self._build_local(pid),
+                ).pack(anchor="w", pady=4)
+            ctk.CTkButton(self._host, text=f"Install {label}", command=lambda pid=package_id: self._package_job(pid, False)).pack(anchor="w", pady=4)
+
+    def _package_job(self, package_id: str, build: bool) -> None:
+        self._status = ctk.CTkLabel(self._host, text=f"Working on {package_id}...")
+        self._status.pack(anchor="w", pady=4)
+
+        def work() -> None:
+            try:
+                if build:
+                    ok, note = self.services.installer.stage_local(package_id)
+                else:
+                    ok, note = self.services.installer.install(package_id)
+            except Exception as exc:
+                ok, note = False, f"{package_id} failed: {exc}"
+            self.services.logs.add("install" if ok else "error", note)
+
+            def done() -> None:
+                if not ok and signature_blocked(note):
+                    reboot = messagebox.askyesno(
+                        "Driver is not signed",
+                        "Windows blocked this INF because it has no digital signature.\n\n"
+                        "The files are already in the driver repository. pnputil will keep refusing them until signature enforcement is off.\n\n"
+                        "Reboot now into Advanced Startup? After the restart choose Troubleshoot, Advanced options, Startup Settings, Restart, then press 7.\n"
+                        "Open ADHA Pro and click Install again.",
+                    )
+                    if reboot:
+                        run_cmd(["shutdown", "/r", "/o", "/t", "0"])
+                else:
+                    messagebox.showinfo("Installer" if ok else "Installer failed", note[:1200])
+                self.scan()
+
+            self.after(0, done)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _build_local(self, package_id: str) -> None:
+        self._package_job(package_id, True)
+
+    def _install(self, package_id: str) -> None:
+        self._package_job(package_id, False)
+
+    def _repair(self) -> None:
+        result = evaluate(self.station)
+        if not result.conflicts:
+            ctk.CTkLabel(self._host, text="No conflicts from the last scan.").pack(anchor="w")
+        for conflict in result.conflicts:
+            ctk.CTkLabel(self._host, text=conflict.title, wraplength=760, justify="left").pack(anchor="w", pady=4)
+            package_id = FIX_PACKAGE.get(conflict.fix_id)
+            if package_id:
+                ctk.CTkButton(
+                    self._host,
+                    text=f"Install {package_id}",
+                    command=lambda pid=package_id: self._package_job(pid, False),
+                ).pack(anchor="w", pady=(0, 6))
+        for driver_id, package_id in (("samsung", "samsung"), ("usbdk", "usbdk")):
+            driver = next((item for item in self.station.drivers if item.id == driver_id), None)
+            if driver and driver.status != "installed":
+                ctk.CTkButton(
+                    self._host,
+                    text=f"Install {package_id}",
+                    command=lambda pid=package_id: self._package_job(pid, True),
+                ).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Add platform-tools to PATH", command=self._fix_tools_path).pack(anchor="w", pady=8)
+        ctk.CTkButton(self._host, text="Add Python to PATH", command=self._fix_python_path).pack(anchor="w", pady=4)
+
+    def _fix_tools_path(self) -> None:
+        folder = self.services.tools_dir / "platform-tools"
+        note = add_user_path(folder)
+        self.services.logs.add("activity", note)
+        messagebox.showinfo("PATH", note)
+
+    def _fix_python_path(self) -> None:
+        folder = Path(os.path.dirname(os.path.realpath(shutil.which("python") or "python")))
+        note = add_user_path(folder)
+        self.services.logs.add("activity", note)
+        messagebox.showinfo("PATH", note)
+
+    def _mtk(self) -> None:
+        for label, ok, detail in mtk_ready(self.station):
+            ctk.CTkLabel(self._host, text=f"{'OK' if ok else 'NO'}  {label}  {detail}").pack(anchor="w")
+        ready = all(ok for _, ok, _ in mtk_ready(self.station))
+        for label, extra in (
+            ("Detect device", ["gettargetconfig"]),
+            ("Read device info", ["printgpt"]),
+        ):
+            ctk.CTkButton(
+                self._host,
+                text=label,
+                state="normal" if ready else "disabled",
+                command=lambda extra=extra: self._run_mtk(extra),
+            ).pack(anchor="w", pady=4)
+        for label, extra in (
+            ("Dump partitions", ["r", "boot,vbmeta", str(self.services.backup_dir)]),
+            ("Unlock bootloader", ["da", "seccfg", "unlock"]),
+            ("Backup firmware", ["rl", str(self.services.backup_dir)]),
+        ):
+            ctk.CTkButton(
+                self._host,
+                text=label,
+                state="normal" if ready else "disabled",
+                command=lambda extra=extra, title=label: self._confirm_mtk(title, extra),
+            ).pack(anchor="w", pady=4)
+
+    def _adb(self) -> None:
+        for label, args in (
+            ("Start ADB", ["adb", "start-server"]),
+            ("Kill server", ["adb", "kill-server"]),
+            ("Reconnect", ["adb", "reconnect"]),
+            ("Reboot system", ["adb", "reboot"]),
+            ("Reboot recovery", ["adb", "reboot", "recovery"]),
+            ("Reboot bootloader", ["adb", "reboot", "bootloader"]),
+        ):
+            ctk.CTkButton(self._host, text=label, command=lambda a=args: self._run_logged(a, False)).pack(anchor="w", pady=4)
+
+    def _fastboot(self) -> None:
+        ctk.CTkButton(self._host, text="Get device info", command=lambda: self._run_logged(["fastboot", "getvar", "all"], False)).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Unlock bootloader", command=lambda: self._confirm_and_run("Unlock bootloader", ["fastboot", "flashing", "unlock"])).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Flash image", command=self._flash_dialog).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Reboot device", command=lambda: self._run_logged(["fastboot", "reboot"], False)).pack(anchor="w", pady=4)
+
+    def _flash_dialog(self) -> None:
+        path = filedialog.askopenfilename(title="Image to flash")
+        if not path:
+            return
+        partition = "boot"
+        if not messagebox.askyesno("Flash image", f"Send fastboot flash {partition} for:\n{path}\n\nThis writes a real device if one is connected."):
+            return
+        self._run_logged(["fastboot", "flash", partition, path], False)
+
+    def _confirm_mtk(self, title: str, extra: list[str]) -> None:
+        if not messagebox.askyesno(title, "This can wipe data or rewrite partitions on a connected phone. Continue?"):
+            return
+        if "unlock" in extra and not messagebox.askyesno(title, "Confirm again. Unlocking erases user data on a real device."):
+            return
+        self._run_mtk(extra)
+
+    def _run_mtk(self, extra: list[str]) -> None:
+        try:
+            args, root, env = mtk_invocation(extra)
+        except FileNotFoundError as exc:
+            self.services.logs.add("error", str(exc))
+            messagebox.showerror("MTKClient", str(exc))
+            return
+
+        def work() -> None:
+            code, text = run_cmd(args, timeout=180, cwd=str(root), env=env)
+            kind = "activity" if code == 0 else "error"
+            self.services.logs.add(kind, f"{' '.join(args)}\n{text[:2000]}")
+            self.after(0, lambda: messagebox.showinfo("Output", (text or f"exit {code}")[:1400]))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _confirm_and_run(self, title: str, args: list[str]) -> None:
+        if not messagebox.askyesno(title, "This can wipe data or rewrite partitions on a connected phone. Continue?"):
+            return
+        if "unlock" in args and not messagebox.askyesno(title, "Confirm again. Unlocking erases user data on a real device."):
+            return
+        self._run_logged(args, False)
+
+    def _run_logged(self, args: list[str], _destructive: bool) -> None:
+        if not shutil.which(args[0]) and args[0] not in {"python"}:
+            note = f"{args[0]} is not on PATH."
+            self.services.logs.add("error", note)
+            messagebox.showerror("Command", note)
+            return
+
+        def work() -> None:
+            code, text = run_cmd(args, timeout=120)
+            kind = "activity" if code == 0 else "error"
+            self.services.logs.add(kind, f"{' '.join(args)}\n{text[:2000]}")
+            self.after(0, lambda: messagebox.showinfo("Output", (text or f"exit {code}")[:1400]))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _reports(self) -> None:
+        def save(kind: str) -> None:
+            if kind == "json":
+                path = filedialog.asksaveasfilename(defaultextension=".json")
+                if path:
+                    write_json(Path(path), self.station)
+            elif kind == "html":
+                path = filedialog.asksaveasfilename(defaultextension=".html")
+                if path:
+                    write_html(Path(path), self.station)
+            else:
+                path = filedialog.asksaveasfilename(defaultextension=".pdf")
+                if path:
+                    write_pdf(Path(path), self.station)
+            if path:
+                self.services.logs.add("activity", f"Wrote {kind} report to {path}")
+
+        ctk.CTkButton(self._host, text="Export JSON", command=lambda: save("json")).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Export HTML", command=lambda: save("html")).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Export PDF", command=lambda: save("pdf")).pack(anchor="w", pady=4)
+
+    def _activity(self) -> None:
+        for row in self.services.logs.recent(80):
+            ctk.CTkLabel(self._host, text=f"{row['created_at']}  {row['kind']}  {row['message'][:180]}", wraplength=760, justify="left").pack(anchor="w", pady=2)
+
+    def _settings(self) -> None:
+        appearance = ctk.CTkOptionMenu(self._host, values=["dark", "light", "system"], command=ctk.set_appearance_mode)
+        appearance.set("dark")
+        appearance.pack(anchor="w", pady=8)
+        ctk.CTkLabel(self._host, text=f"Driver repository\n{self.services.repository}", justify="left").pack(anchor="w", pady=6)
+        ctk.CTkLabel(self._host, text=f"Backup directory\n{self.services.backup_dir}", justify="left").pack(anchor="w", pady=6)
+        ctk.CTkButton(self._host, text="Clear log", command=self._clear_log).pack(anchor="w", pady=8)
+
+    def _clear_log(self) -> None:
+        self.services.logs.clear()
+        self.show("Activity")

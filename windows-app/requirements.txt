@@ -1,0 +1,5 @@
+customtkinter>=5.2.2
+psutil>=6.1.0
+requests>=2.32.0
+pywin32>=308; platform_system=="Windows"
+WMI>=1.5.1; platform_system=="Windows"

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="Android Driver Health Auditor Pro">
+  <rect width="32" height="32" rx="7" fill="#101214"/>
+  <rect x="5.5" y="18" width="4" height="8" rx="1" fill="#ECEEF1"/>
+  <rect x="11.5" y="13" width="4" height="13" rx="1" fill="#ECEEF1"/>
+  <rect x="17.5" y="8" width="4" height="18" rx="1" fill="#1F7A4D"/>
+  <rect x="23.5" y="15" width="4" height="11" rx="1" fill="#ECEEF1" opacity="0.55"/>
+</svg>

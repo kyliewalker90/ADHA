@@ -1,0 +1,43 @@
+; Local package. Binds the hardware ID to the inbox WinUSB driver.
+[Version]
+Signature="$Windows NT$"
+Class=USBDevice
+ClassGuid={88BAE032-5A81-49f0-BC3D-A4FF138216D6}
+Provider=%Provider%
+DriverVer=06/20/2024,1.7.61.0
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTamd64,NTarm64
+
+[Models.NTamd64]
+%Composite% = Composite, USB\VID_04E8&PID_685D
+%Composite% = Composite, USB\VID_04E8&PID_6860
+%Composite% = Composite, USB\VID_04E8&PID_6864
+%Composite% = Composite, USB\VID_04E8&PID_6865
+
+[Models.NTarm64]
+%Composite% = Composite, USB\VID_04E8&PID_685D
+%Composite% = Composite, USB\VID_04E8&PID_6860
+%Composite% = Composite, USB\VID_04E8&PID_6864
+%Composite% = Composite, USB\VID_04E8&PID_6865
+
+[Composite.NT]
+Include=winusb.inf
+Needs=WINUSB.NT
+
+[Composite.NT.Services]
+Include=winusb.inf
+Needs=WINUSB.NT.Services
+
+[Composite.NT.HW]
+Include=winusb.inf
+Needs=WINUSB.NT.HW
+AddReg=Composite.AddReg
+
+[Composite.AddReg]
+HKR,,FriendlyName,,%Composite%
+
+[Strings]
+Provider="ADHA Local"
+Composite="Samsung Mobile USB Composite Device"

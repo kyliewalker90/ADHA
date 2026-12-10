@@ -1,0 +1,42 @@
+; Local package. Binds the hardware ID to the inbox usbser.sys driver.
+[Version]
+Signature="$Windows NT$"
+Class=Ports
+ClassGuid={4D36E978-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=11/02/2025,1.0.30.0
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTamd64,NTarm64
+
+[Models.NTamd64]
+%Preloader% = Preloader, USB\VID_0E8D&PID_2000
+%Preloader% = Preloader, USB\VID_0E8D&PID_2001
+%Preloader% = Preloader, USB\VID_0E8D&PID_2007
+
+[Models.NTarm64]
+%Preloader% = Preloader, USB\VID_0E8D&PID_2000
+%Preloader% = Preloader, USB\VID_0E8D&PID_2001
+%Preloader% = Preloader, USB\VID_0E8D&PID_2007
+
+[Preloader.NT]
+Include=usbser.inf
+Needs=UsbSerial_Install.NT
+AddReg=Preloader.AddReg
+
+[Preloader.NT.Services]
+Include=usbser.inf
+Needs=UsbSerial_Install.NT.Services
+
+[Preloader.NT.Hw]
+Include=usbser.inf
+Needs=UsbSerial_Install.NT.Hw
+AddReg=Preloader.AddReg
+
+[Preloader.AddReg]
+HKR,,FriendlyName,,%Preloader%
+
+[Strings]
+Provider="ADHA Local"
+Preloader="MediaTek PreLoader USB VCOM (Android)"

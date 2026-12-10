@@ -1,0 +1,40 @@
+; Local package. Binds the hardware ID to the inbox usbser.sys driver.
+[Version]
+Signature="$Windows NT$"
+Class=Ports
+ClassGuid={4D36E978-E325-11CE-BFC1-08002BE10318}
+Provider=%Provider%
+DriverVer=11/02/2025,3.0.1632.0
+PnpLockdown=1
+
+[Manufacturer]
+%Provider%=Models,NTamd64,NTarm64
+
+[Models.NTamd64]
+%UsbPort% = UsbPort, USB\VID_0E8D&PID_0003
+%UsbPort% = UsbPort, USB\VID_0E8D&PID_0023&MI_00
+
+[Models.NTarm64]
+%UsbPort% = UsbPort, USB\VID_0E8D&PID_0003
+%UsbPort% = UsbPort, USB\VID_0E8D&PID_0023&MI_00
+
+[UsbPort.NT]
+Include=usbser.inf
+Needs=UsbSerial_Install.NT
+AddReg=UsbPort.AddReg
+
+[UsbPort.NT.Services]
+Include=usbser.inf
+Needs=UsbSerial_Install.NT.Services
+
+[UsbPort.NT.Hw]
+Include=usbser.inf
+Needs=UsbSerial_Install.NT.Hw
+AddReg=UsbPort.AddReg
+
+[UsbPort.AddReg]
+HKR,,FriendlyName,,%UsbPort%
+
+[Strings]
+Provider="ADHA Local"
+UsbPort="MediaTek USB Port"

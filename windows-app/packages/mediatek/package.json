@@ -1,0 +1,11 @@
+{
+  "id": "mediatek",
+  "name": "MediaTek package",
+  "version": "3.0.1632.0",
+  "source": "local",
+  "infs": [
+    "usbvcom.inf",
+    "usb2ser_Win7.inf"
+  ],
+  "note": "usbvcom.inf and usb2ser_Win7.inf. VID 0E8D binds to inbox usbser.sys."
+}
