@@ -69,9 +69,16 @@ def evaluate(station: Station) -> Evaluation:
         deduct("Python missing", -4)
     elif not env.python_on_path:
         deduct("Python not on PATH", -3)
-    if not env.java_installed:
+    linux = env.os_name.startswith("Linux")
+    if linux:
+        for device in station.devices:
+            if device.state == "USB access unavailable":
+                deduct(f"{device.name}: USB access unavailable", -14)
+        if env.platform_tools_installed and not (env.adb_responds and env.fastboot_responds):
+            deduct("Platform-tools not responding", -12)
+    if not linux and not env.java_installed:
         deduct("Java missing", -2)
-    if not env.is_admin:
+    if not linux and not env.is_admin:
         deduct("Not running as administrator", -4)
     usbdk = _driver(station, "usbdk")
     if usbdk and usbdk.status != "missing" and env.usbdk_service == "stopped":
@@ -111,7 +118,7 @@ def _conflicts(station: Station) -> list[Conflict]:
                 "fix-duplicate-adb",
             )
         )
-    if any(device.mode == "edl" for device in station.devices):
+    if not station.env.os_name.startswith("Linux") and any(device.mode == "edl" for device in station.devices):
         qd = _driver(station, "qualcomm")
         if not qd or qd.status != "installed":
             found.append(
