@@ -70,7 +70,7 @@ Path(sys.argv[1]).write_bytes(png)
 PY
 # Verify the bundled interpreter can import the GUI and its runtime dependencies.
 PYTHONPATH="$app" PYTHONNOUSERSITE=1 \
-    TCL_LIBRARY="$app/python/lib/tcl9.0" TK_LIBRARY="$app/python/lib/tk9.0" \
+    TCL_LIBRARY="$app/python/lib/tcl8.6" TK_LIBRARY="$app/python/lib/tk8.6" \
     LD_LIBRARY_PATH="$app/python/lib" \
     "$app/python/bin/python3" -c "import tkinter, customtkinter, PIL, psutil, requests; print('imports-ok', tkinter.TkVersion)"
 out="$root/public/adha-pro_1.0.2_amd64.deb"
