@@ -187,13 +187,18 @@ class AuditorWindow(ctk.CTk):
             return
         if os.name != "nt":
             ctk.CTkLabel(self._host, text="USB discovery does not require debugging. MTP/PTP detection does not imply file access.", wraplength=760).pack(anchor="w")
+        groups = {}
         for device in self.station.devices:
+            key = device.serial if device.serial and device.serial.lower() not in {"unknown", "n/a", "none"} else (device.mode, device.vid, device.pid, id(device))
+            groups.setdefault(key, []).append(device)
+        for group in groups.values():
+            device = group[0]
             card = ctk.CTkFrame(self._host, corner_radius=14, fg_color=("#ffffff", "#16243a"))
             card.pack(fill="x", pady=6)
             ctk.CTkLabel(card, text=device.name, font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", padx=18, pady=(14, 2))
-            ctk.CTkLabel(card, text=device.mode.upper() + "  •  " + device.state, text_color=("#176b59", "#5eead4")).pack(anchor="w", padx=18)
+            ctk.CTkLabel(card, text=" / ".join(sorted({d.mode.upper() for d in group})) + "  •  " + device.state, text_color=("#176b59", "#5eead4")).pack(anchor="w", padx=18)
             ctk.CTkLabel(card, text=f"Serial: {device.serial}    USB: {device.vid}:{device.pid}    {device.com_port}", wraplength=760, justify="left").pack(anchor="w", padx=18, pady=(4, 14))
-            if device.mode in {"mtp", "usb"}:
+            if any(d.mode in {"mtp", "usb"} for d in group):
                 ctk.CTkButton(card, text="Browse shared storage", command=lambda: self.show("Files")).pack(anchor="w", padx=18, pady=(0, 12))
 
     def _choose_storage(self):
@@ -500,7 +505,24 @@ class AuditorWindow(ctk.CTk):
                 path = filedialog.askopenfilename(filetypes=[("Android APK", "*.apk")])
                 if path and messagebox.askyesno("Install APK", f"Install selected APK on {serial}?"):
                     self._run_logged(["adb", "-s", serial, "install", path], False)
+            def extract():
+                from adha_pro.core.apps import backup_apk
+                serial = choice.get()
+                package = simpledialog.askstring("APK backup", "Package name (see List user apps)")
+                if not package:
+                    return
+                dest = filedialog.askdirectory(title="APK backup destination", initialdir=str(self.services.backup_dir))
+                if dest:
+                    self._storage_job("APK backup", lambda: f"Saved {backup_apk(serial, package, dest)} APK files (not app data)")
+            def restore_apps():
+                from adha_pro.core.apps import restore_apk
+                serial = choice.get()
+                folder = filedialog.askdirectory(title="Select APK backup folder")
+                if folder and messagebox.askyesno("Restore application", f"Install APK set on {serial}?"):
+                    self._storage_job("APK restore", lambda: restore_apk(serial, folder))
             ctk.CTkButton(self._host, text="List user apps", command=apps).pack(anchor="w", pady=4)
+            ctk.CTkButton(self._host, text="Backup APK / split APKs", command=extract).pack(anchor="w", pady=4)
+            ctk.CTkButton(self._host, text="Restore APK set", command=restore_apps).pack(anchor="w", pady=4)
             ctk.CTkButton(self._host, text="Install APK", command=install_apk).pack(anchor="w", pady=4)
         for label, args in (
             ("Start ADB", ["adb", "start-server"]),
