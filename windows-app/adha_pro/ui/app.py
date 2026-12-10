@@ -228,7 +228,7 @@ class AuditorWindow(ctk.CTk):
         self._transfer_count = 0
         status = ctk.CTkLabel(self._host, text="Working…")
         status.pack(anchor="w", pady=8)
-        cancel = ctk.CTkButton(self._host, text="Cancel transfer", command=self._cancel_transfer.set)
+        cancel = ctk.CTkButton(self._host, text="Pause download" if title == "Download" else "Cancel transfer", command=self._cancel_transfer.set)
         if title in {"Upload", "Download", "Encrypted backup", "Encrypted restore", "Verify backup"}:
             cancel.pack(anchor="w", pady=4)
         def work():
@@ -273,6 +273,7 @@ class AuditorWindow(ctk.CTk):
 
     def _files(self):
         from adha_pro.core.storage import mounts, copy_new
+        from adha_pro.core.resume import download as resume_download
         ctk.CTkLabel(self._host, text="Shared storage · MTP", font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w")
         ctk.CTkLabel(self._host, text="Unlock the phone, select File Transfer and open it in your Linux file manager first.").pack(anchor="w", pady=6)
         for mount in mounts():
@@ -300,7 +301,7 @@ class AuditorWindow(ctk.CTk):
         def download(p):
             dest = filedialog.askdirectory(title="Save file to")
             if dest:
-                self._storage_job("Download", lambda: copy_new(p, Path(dest)/p.name, self._bytes_progress, self._cancel_transfer.is_set) or "File copied and verified")
+                self._storage_job("Download", lambda: str(resume_download(p, Path(dest)/p.name, self._bytes_progress, self._cancel_transfer.is_set)))
         try:
             for p in sorted(current.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
                 if p.is_symlink():
