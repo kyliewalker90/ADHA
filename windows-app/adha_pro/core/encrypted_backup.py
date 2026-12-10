@@ -36,7 +36,7 @@ def read_record(inp, key, header, index):
     cipher.update(header + struct.pack(">Q", index))
     return cipher.decrypt_and_verify(exact(size), tag)
 
-def create(source, archive, password, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS):
+def create(source, archive, password, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS, bytes_progress=lambda done,total: None):
     source, archive = Path(source), Path(archive)
     if not source.is_dir():
         raise ValueError("Select shared storage")
@@ -44,6 +44,9 @@ def create(source, archive, password, progress=lambda msg: None, cancelled=lambd
         raise ValueError("Backup must be outside source storage")
     header = MAGIC + os.urandom(16)
     key = key_for(password, header[8:])
+    files = [p for name in FOLDERS if name in folders and (source/name).is_dir() and not (source/name).is_symlink() for p in sorted((source/name).rglob("*")) if p.is_file() and not p.is_symlink()]
+    total = sum(p.stat().st_size for p in files)
+    transferred = 0
     count = index = 0
     created = False
     try:
@@ -77,6 +80,8 @@ def create(source, archive, password, progress=lambda msg: None, cancelled=lambd
                             write_record(out,key,header,index,b"D"+block)
                             index += 1
                             remaining -= len(block)
+                            transferred += len(block)
+                            bytes_progress(transferred,total)
                         if inp.read(1):
                             raise IOError("Source changed during backup")
                     count += 1
