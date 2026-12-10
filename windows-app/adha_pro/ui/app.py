@@ -49,6 +49,7 @@ class AuditorWindow(ctk.CTk):
         super().__init__()
         self.services = services
         self._storage_busy = False
+        self.protocol("WM_DELETE_WINDOW", self._close_requested)
         self._cancel_transfer = threading.Event()
         self._storage_root = None
         self._storage_current = None
@@ -97,6 +98,12 @@ class AuditorWindow(ctk.CTk):
         self.after(400, self.scan)
         if os.name != "nt":
             self.after(5000, self._refresh_devices)
+
+    def _close_requested(self):
+        if self._storage_busy:
+            messagebox.showinfo("Operation in progress", "Pause or cancel the current operation and wait for cleanup before closing.")
+            return
+        self.destroy()
 
     def _onboarding(self):
         if messagebox.askyesno("Welcome to ADHA Pro", "Connect an unlocked Android phone and choose File Transfer. USB debugging is optional for shared files. Open the support guide now?"):
@@ -230,6 +237,7 @@ class AuditorWindow(ctk.CTk):
         import time
         self._transfer_started = time.monotonic()
         self._transfer_count = 0
+        self._last_progress = 0
         status = ctk.CTkLabel(self._host, text="Working…")
         status.pack(anchor="w", pady=8)
         cancel = ctk.CTkButton(self._host, text="Pause download" if title == "Download" else "Cancel transfer", command=self._cancel_transfer.set)
