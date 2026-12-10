@@ -66,6 +66,25 @@ def _report_startup_failure() -> None:
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--watch"]:
+        import json
+        import time
+        from datetime import datetime, timezone
+        from dataclasses import asdict
+        from adha_pro.diagnostics.probes import device_probe
+        previous = {}
+        try:
+            while True:
+                current = {(d.mode, d.serial): asdict(d) for d in device_probe()}
+                for key in sorted(previous.keys() | current.keys()):
+                    before, after = previous.get(key), current.get(key)
+                    if before != after:
+                        event = "connected" if before is None else "disconnected" if after is None else "changed"
+                        print(json.dumps({"timestamp": datetime.now(timezone.utc).isoformat(), "event": event, "device": after or before}), flush=True)
+                previous = current
+                time.sleep(2)
+        except KeyboardInterrupt:
+            return 0
     if sys.argv[1:] == ["--diagnostics"]:
         import json
         from dataclasses import asdict
