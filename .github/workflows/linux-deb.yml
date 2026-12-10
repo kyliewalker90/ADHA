@@ -34,13 +34,13 @@ jobs:
 
       - name: Verify package metadata
         run: |
-          dpkg-deb --info public/adha-pro_1.0.2_amd64.deb
-          dpkg-deb --contents public/adha-pro_1.0.2_amd64.deb
+          dpkg-deb --info public/adha-pro_1.1.0~rc1_amd64.deb
+          dpkg-deb --contents public/adha-pro_1.1.0~rc1_amd64.deb
 
       - name: Verify installed launcher and GUI runtime
         run: |
           set -eux
-          pkg=public/adha-pro_1.0.2_amd64.deb
+          pkg=public/adha-pro_1.1.0~rc1_amd64.deb
           test "$(dpkg-deb -f "$pkg" Package)" = "adha-pro"
           test "$(dpkg-deb -f "$pkg" Architecture)" = "amd64"
           mkdir -p "$RUNNER_TEMP/adha-unpack"
@@ -61,7 +61,7 @@ jobs:
 
       - name: Install package and test desktop startup
         run: |
-          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.0.2_amd64.deb
+          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.1.0~rc1_amd64.deb
           root=/usr/lib/adha-pro
           export PYTHONPATH="$root"
           export LD_LIBRARY_PATH="$root/python/lib"
@@ -76,10 +76,19 @@ jobs:
           adb version
           fastboot --version
 
+      - name: Verify reinstall and removal
+        run: |
+          sudo apt-get install -y --reinstall ./public/adha-pro_1.1.0~rc1_amd64.deb
+          adha-pro --diagnostics > /dev/null
+          sudo apt-get remove -y adha-pro
+          test ! -e /usr/bin/adha-pro
+          sudo apt-get install -y ./public/adha-pro_1.1.0~rc1_amd64.deb
+          adha-pro --diagnostics > /dev/null
+
       - name: Upload Debian installer
         uses: actions/upload-artifact@v4
         with:
           name: adha-pro-deb-amd64
-          path: public/adha-pro_1.0.2_amd64.deb
+          path: public/adha-pro_1.1.0~rc1_amd64.deb
           if-no-files-found: error
           retention-days: 30
