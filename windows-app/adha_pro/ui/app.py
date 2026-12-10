@@ -228,8 +228,9 @@ class AuditorWindow(ctk.CTk):
         self._transfer_count = 0
         status = ctk.CTkLabel(self._host, text="Working…")
         status.pack(anchor="w", pady=8)
-        cancel = ctk.CTkButton(self._host, text="Cancel encrypted operation", command=self._cancel_transfer.set)
-        cancel.pack(anchor="w", pady=4)
+        cancel = ctk.CTkButton(self._host, text="Cancel transfer", command=self._cancel_transfer.set)
+        if title in {"Upload", "Download", "Encrypted backup", "Encrypted restore", "Verify backup"}:
+            cancel.pack(anchor="w", pady=4)
         def work():
             try:
                 result = job()
@@ -294,12 +295,12 @@ class AuditorWindow(ctk.CTk):
         def upload():
             p = filedialog.askopenfilename()
             if p:
-                self._storage_job("Upload", lambda: copy_new(Path(p), current / Path(p).name) or "File copied and verified")
+                self._storage_job("Upload", lambda: copy_new(Path(p), current / Path(p).name, self._bytes_progress, self._cancel_transfer.is_set) or "File copied and verified")
         ctk.CTkButton(self._host, text="Upload file", command=upload).pack(anchor="w", pady=6)
         def download(p):
             dest = filedialog.askdirectory(title="Save file to")
             if dest:
-                self._storage_job("Download", lambda: copy_new(p, Path(dest)/p.name) or "File copied and verified")
+                self._storage_job("Download", lambda: copy_new(p, Path(dest)/p.name, self._bytes_progress, self._cancel_transfer.is_set) or "File copied and verified")
         try:
             for p in sorted(current.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
                 if p.is_symlink():
@@ -371,7 +372,7 @@ class AuditorWindow(ctk.CTk):
             password = simpledialog.askstring("Decrypt backup", "Enter backup password", show="*")
             if password and messagebox.askyesno("Restore", f"Restore to {root}? Existing files will be skipped. The archive is authenticated before files are written."):
                 folders = selected()
-                self._storage_job("Encrypted restore", lambda: "Copied %s files; skipped %s existing files" % encrypted_backup.restore(Path(archive), root, password, self._transfer_progress, self._cancel_transfer.is_set, folders))
+                self._storage_job("Encrypted restore", lambda: "Copied %s files; skipped %s existing files" % encrypted_backup.restore(Path(archive), root, password, self._transfer_progress, self._cancel_transfer.is_set, folders, self._bytes_progress))
         def encrypted_verify():
             archive = filedialog.askopenfilename(title="Verify encrypted backup", filetypes=[("ADHA encrypted backup", "*.adhaenc")])
             if archive:
