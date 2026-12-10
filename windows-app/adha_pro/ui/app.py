@@ -80,7 +80,10 @@ class AuditorWindow(ctk.CTk):
         self._host.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
         self.show("Dashboard")
         self.after(200, self._present)
+        self._scan_busy = False
         self.after(400, self.scan)
+        if os.name != "nt":
+            self.after(5000, self._refresh_devices)
 
     def _present(self) -> None:
         self.deiconify()
@@ -108,12 +111,25 @@ class AuditorWindow(ctk.CTk):
         }[name]
         renderer()
 
+    def _refresh_devices(self) -> None:
+        if self._title.cget("text") == "Devices":
+            self.scan()
+        self.after(5000, self._refresh_devices)
+
     def scan(self) -> None:
+        if self._scan_busy:
+            return
+        self._scan_busy = True
         def work() -> None:
-            station, note = scan_station()
-            self.station = station
-            self.services.logs.add("activity", note)
-            self.after(0, lambda: self.show(self._title.cget("text")))
+            try:
+                station, note = scan_station()
+                self.station = station
+                self.services.logs.add("activity", note)
+                self.after(0, lambda: self.show(self._title.cget("text")))
+            except Exception as exc:
+                self.services.logs.add("activity", f"Scan failed: {exc}")
+            finally:
+                self._scan_busy = False
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -146,8 +162,10 @@ class AuditorWindow(ctk.CTk):
     def _devices(self) -> None:
         ctk.CTkButton(self._host, text="Scan USB", command=self.scan).pack(anchor="w", pady=8)
         if not self.station.devices:
-            ctk.CTkLabel(self._host, text="No ADB, Fastboot, preloader, or QDLoader device reported.").pack(anchor="w")
+            ctk.CTkLabel(self._host, text="No supported USB, MTP/PTP, ADB, Fastboot or service-mode device reported.").pack(anchor="w")
             return
+        if os.name != "nt":
+            ctk.CTkLabel(self._host, text="USB discovery does not require debugging. MTP/PTP detection does not imply file access.", wraplength=760).pack(anchor="w")
         for device in self.station.devices:
             ctk.CTkLabel(
                 self._host,
