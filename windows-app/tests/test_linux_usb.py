@@ -19,3 +19,15 @@ class LinuxUSBTests(unittest.TestCase):
     def test_empty_bus(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(_linux_usb_devices(Path(tmp)), [])
+
+
+class ToolParsingTests(unittest.TestCase):
+    def test_adb_states(self):
+        from adha_pro.diagnostics.probes import _parse_adb
+        devices = _parse_adb("List of devices attached\nabc device model:Pixel\ndef unauthorized\nghi no permissions\njkl offline\n")
+        self.assertEqual([d.state for d in devices], ["device", "unauthorized", "USB access unavailable", "offline"])
+
+    def test_fastboot_unknown_usb_ids(self):
+        from adha_pro.diagnostics.probes import _parse_fastboot
+        device, = _parse_fastboot("abc fastboot")
+        self.assertEqual((device.vid, device.pid), ("", ""))
