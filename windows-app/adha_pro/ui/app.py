@@ -88,10 +88,17 @@ class AuditorWindow(ctk.CTk):
         self._host.grid(row=1, column=0, sticky="nsew", pady=(12, 0))
         self.show("Dashboard")
         self.after(200, self._present)
+        if not (services.data_dir / "onboarding-seen").exists():
+            self.after(700, self._onboarding)
         self._scan_busy = False
         self.after(400, self.scan)
         if os.name != "nt":
             self.after(5000, self._refresh_devices)
+
+    def _onboarding(self):
+        if messagebox.askyesno("Welcome to ADHA Pro", "Connect an unlocked Android phone and choose File Transfer. USB debugging is optional for shared files. Open the support guide now?"):
+            self.show("Support & diagnostics")
+        (self.services.data_dir / "onboarding-seen").touch()
 
     def _present(self) -> None:
         self.deiconify()
@@ -216,6 +223,9 @@ class AuditorWindow(ctk.CTk):
             return
         self._storage_busy = True
         self._cancel_transfer.clear()
+        import time
+        self._transfer_started = time.monotonic()
+        self._transfer_count = 0
         status = ctk.CTkLabel(self._host, text="Working…")
         status.pack(anchor="w", pady=8)
         cancel = ctk.CTkButton(self._host, text="Cancel encrypted operation", command=self._cancel_transfer.set)
@@ -243,7 +253,11 @@ class AuditorWindow(ctk.CTk):
 
     def _transfer_progress(self, text):
         self.after(0, lambda: self._title.configure(text_color=("#176b59", "#5eead4")))
-        self.after(0, lambda: self.title("ADHA Pro — " + text[-100:]))
+        self._transfer_count += 1
+        import time
+        elapsed = max(time.monotonic() - self._transfer_started, 0.01)
+        summary = f"{self._transfer_count} file steps • {elapsed:.0f}s • {text[-80:]}"
+        self.after(0, lambda: self.title("ADHA Pro — " + summary))
 
     def _files(self):
         from adha_pro.core.storage import mounts, copy_new
