@@ -546,7 +546,7 @@ class AuditorWindow(ctk.CTk):
             ("Reboot recovery", ["adb", "reboot", "recovery"]),
             ("Reboot bootloader", ["adb", "reboot", "bootloader"]),
         ):
-            ctk.CTkButton(self._host, text=label, command=lambda a=args: self._run_logged(a, False)).pack(anchor="w", pady=4)
+            ctk.CTkButton(self._host, text=label, command=lambda a=args: self._run_logged(["adb", "-s", choice.get(), *a[1:]] if serials and a[1] == "reboot" else a, False)).pack(anchor="w", pady=4)
 
     def _fastboot(self) -> None:
         ctk.CTkButton(self._host, text="Get device info", command=lambda: self._run_logged(["fastboot", "getvar", "all"], False)).pack(anchor="w", pady=4)
