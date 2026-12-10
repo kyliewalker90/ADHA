@@ -69,6 +69,8 @@ jobs:
           export TK_LIBRARY="$root/python/lib/tk9.0"
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_linux_usb.py
           xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); w=AuditorWindow(Services(Path(d.name))); w.after(250, w.destroy); w.mainloop()'
+          adha-pro --diagnostics > "$RUNNER_TEMP/adha-diagnostics.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["station"]["env"]["os_name"].startswith("Linux")' "$RUNNER_TEMP/adha-diagnostics.json"
           adb version
           fastboot --version
 
