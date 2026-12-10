@@ -72,7 +72,7 @@ def evaluate(station: Station) -> Evaluation:
     linux = env.os_name.startswith("Linux")
     if linux:
         for device in station.devices:
-            if device.state == "USB access unavailable":
+            if "USB access unavailable" in device.state:
                 deduct(f"{device.name}: USB access unavailable", -14)
         if env.platform_tools_installed and not (env.adb_responds and env.fastboot_responds):
             deduct("Platform-tools not responding", -12)
