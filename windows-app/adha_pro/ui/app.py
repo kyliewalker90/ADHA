@@ -30,6 +30,8 @@ class Services:
     def __init__(self, data_dir: Path) -> None:
         self.data_dir = data_dir
         self.logs = LogStore(data_dir / "adha.sqlite")
+        from adha_pro.core.jobs import Jobs
+        self.jobs = Jobs(data_dir / "transfers.sqlite")
         self.repository = data_dir / "driver-repository"
         self.tools_dir = data_dir / "tools"
         self.backup_dir = data_dir / "backups"
@@ -69,6 +71,7 @@ class AuditorWindow(ctk.CTk):
             "Dashboard",
             "Devices",
             "Files",
+            "Transfers",
             "Backup & restore",
             "Driver audit",
             "Installer",
@@ -115,6 +118,7 @@ class AuditorWindow(ctk.CTk):
             "Dashboard": self._dashboard,
             "Devices": self._devices,
             "Files": self._files,
+            "Transfers": self._transfers,
             "Backup & restore": self._backup,
             "Driver audit": self._audit,
             "Installer": self._installer,
@@ -248,6 +252,8 @@ class AuditorWindow(ctk.CTk):
                     status.configure(text=note)
                 if cancel.winfo_exists():
                     cancel.destroy()
+                if self._title.cget("text") == "Transfers":
+                    self.show("Transfers")
                 (messagebox.showinfo if ok else messagebox.showerror)(title, note)
             self.after(0, done)
         threading.Thread(target=work, daemon=True).start()
@@ -270,6 +276,46 @@ class AuditorWindow(ctk.CTk):
         elapsed = max(time.monotonic() - self._transfer_started, 0.01)
         summary = f"{self._transfer_count} file steps • {elapsed:.0f}s • {text[-80:]}"
         self.after(0, lambda: self.title("ADHA Pro — " + summary))
+
+    def _start_download(self, source, destination):
+        from adha_pro.core.resume import download
+        if self._storage_busy:
+            messagebox.showinfo("Download", "Another operation is running.")
+            return
+        try:
+            job_id = self.services.jobs.enqueue(source,destination)
+        except Exception as exc:
+            messagebox.showerror("Download",str(exc))
+            return
+        def run():
+            self.services.jobs.set(job_id,"running")
+            try:
+                result = download(source,destination,self._bytes_progress,self._cancel_transfer.is_set)
+            except InterruptedError as exc:
+                self.services.jobs.set(job_id,"paused",str(exc))
+                raise
+            except Exception as exc:
+                self.services.jobs.set(job_id,"failed",str(exc))
+                raise
+            self.services.jobs.set(job_id,"completed")
+            return str(result)
+        self._storage_job("Download",run)
+
+    def _transfers(self):
+        ctk.CTkLabel(self._host,text="Download history & recovery",font=ctk.CTkFont(size=22,weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(self._host,text="Reconnect and mount your phone before retrying. Existing partial data is verified.",wraplength=760).pack(anchor="w",pady=8)
+        ctk.CTkButton(self._host,text="Refresh",command=lambda:self.show("Transfers")).pack(anchor="w",pady=6)
+        if self._storage_busy:
+            ctk.CTkButton(self._host,text="Pause / cancel active transfer",command=self._cancel_transfer.set).pack(anchor="w",pady=6)
+        for job in self.services.jobs.recent():
+            row=ctk.CTkFrame(self._host)
+            row.pack(fill="x",pady=4)
+            ctk.CTkLabel(row,text=Path(job["destination"]).name+" · "+job["state"].upper()).pack(anchor="w",padx=10)
+            ctk.CTkLabel(row,text=job["destination"],wraplength=700).pack(anchor="w",padx=10)
+            if job["note"]:
+                ctk.CTkLabel(row,text=job["note"],wraplength=700).pack(anchor="w",padx=10)
+            if job["state"] not in {"completed","running"}:
+                ctk.CTkButton(row,text="Resume / retry",command=lambda j=job:self._start_download(Path(j["source"]),Path(j["destination"]))).pack(anchor="w",padx=10,pady=6)
 
     def _files(self):
         from adha_pro.core.storage import mounts, copy_new
@@ -301,7 +347,7 @@ class AuditorWindow(ctk.CTk):
         def download(p):
             dest = filedialog.askdirectory(title="Save file to")
             if dest:
-                self._storage_job("Download", lambda: str(resume_download(p, Path(dest)/p.name, self._bytes_progress, self._cancel_transfer.is_set)))
+                self._start_download(p, Path(dest)/p.name)
         try:
             for p in sorted(current.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
                 if p.is_symlink():
