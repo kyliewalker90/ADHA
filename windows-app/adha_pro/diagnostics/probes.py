@@ -175,10 +175,16 @@ def _linux_usb_devices(root: Path = Path("/sys/bus/usb/devices"), dev_root: Path
             return ""
     for folder in sorted(root.glob("*")):
         vid, pid = read(folder, "idVendor").upper(), read(folder, "idProduct").upper()
+        interfaces = list(root.glob(folder.name + ":*")) + list(folder.glob(folder.name + ":*"))
+        mtp = any("mtp" in read(i, "interface").lower() or (read(i, "bInterfaceClass").lower(), read(i, "bInterfaceSubClass").lower(), read(i, "bInterfaceProtocol").lower()) == ("06", "01", "01") for i in interfaces)
         if vid == "0E8D" and pid in {"2000", "0003", "2001"}:
             mode, name = "mtk-preloader", "MediaTek USB service device"
         elif (vid, pid) == ("05C6", "9008"):
             mode, name = "edl", "Qualcomm QDLoader 9008"
+        elif mtp:
+            mode, name = "mtp", read(folder, "product") or "MTP/PTP USB device"
+        elif vid == "18D1":
+            mode, name = "usb", read(folder, "product") or "Google USB device"
         elif vid == "04E8":
             mode, name = "usb", "Samsung USB device"
         else:
@@ -186,6 +192,8 @@ def _linux_usb_devices(root: Path = Path("/sys/bus/usb/devices"), dev_root: Path
         bus, number = read(folder, "busnum"), read(folder, "devnum")
         node = dev_root / bus.zfill(3) / number.zfill(3)
         state = "accessible" if bus and number and os.access(node, os.R_OK | os.W_OK) else "USB access unavailable"
+        if mode == "mtp":
+            state = "MTP/PTP interface detected; " + state
         found.append(Device(mode, name, read(folder, "product"), read(folder, "manufacturer"), "", read(folder, "serial") or folder.name, "unknown", vid, pid, str(node), state))
     return found
 
