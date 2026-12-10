@@ -285,6 +285,9 @@ class AuditorWindow(ctk.CTk):
         ctk.CTkLabel(self._host, text="Protect your personal files", font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w")
         ctk.CTkLabel(self._host, text="Shared storage only: " + ", ".join(FOLDERS) + ". No apps, private app data or system partitions.", wraplength=760).pack(anchor="w", pady=8)
         ctk.CTkButton(self._host, text="Select phone storage", command=self._choose_storage).pack(anchor="w", pady=6)
+        ctk.CTkLabel(self._host, text="Local backup library", font=ctk.CTkFont(size=18, weight="bold")).pack(anchor="w", pady=8)
+        for archive in sorted(self.services.backup_dir.glob("*.adhaenc"), reverse=True):
+            ctk.CTkLabel(self._host, text=f"{archive.name}  •  {archive.stat().st_size / 1048576:.1f} MiB").pack(anchor="w")
         root = self._storage_root
         if root is None:
             return
@@ -486,6 +489,19 @@ class AuditorWindow(ctk.CTk):
             ).pack(anchor="w", pady=4)
 
     def _adb(self) -> None:
+        serials = sorted({d.serial for d in self.station.devices if d.mode.lower() == "adb" and d.serial})
+        if serials:
+            choice = ctk.CTkOptionMenu(self._host, values=serials)
+            choice.pack(anchor="w", pady=8)
+            def apps():
+                self._run_logged(["adb", "-s", choice.get(), "shell", "pm", "list", "packages", "-3"], False)
+            def install_apk():
+                serial = choice.get()
+                path = filedialog.askopenfilename(filetypes=[("Android APK", "*.apk")])
+                if path and messagebox.askyesno("Install APK", f"Install selected APK on {serial}?"):
+                    self._run_logged(["adb", "-s", serial, "install", path], False)
+            ctk.CTkButton(self._host, text="List user apps", command=apps).pack(anchor="w", pady=4)
+            ctk.CTkButton(self._host, text="Install APK", command=install_apk).pack(anchor="w", pady=4)
         for label, args in (
             ("Start ADB", ["adb", "start-server"]),
             ("Kill server", ["adb", "kill-server"]),
