@@ -18,7 +18,7 @@ def digest(path):
             h.update(block)
     return h.hexdigest()
 
-def copy_new(src, dst):
+def copy_new(src, dst, bytes_progress=lambda done,total: None, cancelled=lambda: False):
     if src.is_symlink() or not src.is_file():
         raise ValueError("Only regular files are supported")
     dst.parent.mkdir(parents=True, exist_ok=True)
@@ -28,7 +28,19 @@ def copy_new(src, dst):
     try:
         with src.open("rb") as inp, dst.open("xb") as out:
             created = True
-            shutil.copyfileobj(inp, out)
+            total = src.stat().st_size
+            done = 0
+            while True:
+                if cancelled():
+                    raise InterruptedError("Transfer cancelled")
+                block = inp.read(1024*1024)
+                if not block:
+                    break
+                out.write(block)
+                done += len(block)
+                bytes_progress(done,total)
+            if done != total:
+                raise IOError("Source size changed during transfer")
         if digest(src) != digest(dst):
             raise IOError("File verification failed")
     except Exception:
@@ -40,6 +52,8 @@ def backup(source, destination, progress=lambda msg: None):
     source, destination = Path(source), Path(destination)
     if not source.is_dir():
         raise ValueError("Select a mounted storage directory")
+    if destination.resolve().is_relative_to(source.resolve()):
+        raise ValueError("Backup must be outside source storage")
     destination.mkdir(parents=True, exist_ok=False)
     entries = []
     for name in FOLDERS:
