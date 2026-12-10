@@ -21,6 +21,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Install packaging tools
         run: |
@@ -79,9 +81,20 @@ jobs:
           adha-pro --diagnostics > "$RUNNER_TEMP/adha-diagnostics.json"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["station"]["env"]["os_name"].startswith("Linux")' "$RUNNER_TEMP/adha-diagnostics.json"
           unzip -t "$RUNNER_TEMP/adha-support.zip"
-          sha256sum public/adha-pro_1.1.0~rc1_amd64.deb > public/SHA256SUMS
+          (cd public && sha256sum adha-pro_1.1.0~rc1_amd64.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
           adb version
           fastboot --version
+
+      - name: Verify upgrade from previous package
+        run: |
+          set -eux
+          git show origin/main:public/adha-pro_1.0.2_amd64.deb > "$RUNNER_TEMP/adha-pro_1.0.2_amd64.deb"
+          sudo apt-get install -y --allow-downgrades "$RUNNER_TEMP/adha-pro_1.0.2_amd64.deb"
+          mkdir -p "$HOME/.adha/backups"
+          printf "preserve me" > "$HOME/.adha/backups/upgrade-test.txt"
+          sudo apt-get install -y ./public/adha-pro_1.1.0~rc1_amd64.deb
+          test "$(cat "$HOME/.adha/backups/upgrade-test.txt")" = "preserve me"
+          adha-pro --diagnostics > /dev/null
 
       - name: Verify reinstall and removal
         run: |
