@@ -9,9 +9,9 @@ using Microsoft.Win32;
 using System.Threading.Tasks;
 using System.Reflection;
 [assembly: AssemblyTitle("ADHA Pro Setup")]
-[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyVersion("1.4.1.0")]
 class Setup : Form {
- const string rev = "2ccdcf355bb8f56c43fb040cc1e0143f2527cd60";
+ const string rev = "49f6d18527dcd75f7cc68222ef6719ece2b0707b";
  const string title = "ADHA Pro 1.4";
  static string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","ADHA Pro");
  static string log = Path.Combine(home,"setup.log");
@@ -106,7 +106,7 @@ class Setup : Form {
    dynamic link=shell.CreateShortcut(shortcut);
    link.TargetPath=Path.Combine(dir,@"env\Scripts\pythonw.exe");link.Arguments="-X utf8 -m adha_pro";link.WorkingDirectory=dir;link.Save();
    using(var k=Registry.CurrentUser.CreateSubKey(reg)){
-    k.SetValue("DisplayName",title);k.SetValue("DisplayVersion","1.4.0");k.SetValue("InstallLocation",dir);k.SetValue("UninstallString",Q(setup)+" /uninstall");
+    k.SetValue("DisplayName",title);k.SetValue("DisplayVersion","1.4.1");k.SetValue("InstallLocation",dir);k.SetValue("UninstallString",Q(setup)+" /uninstall");
    }
   }
  }

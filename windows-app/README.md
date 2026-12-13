@@ -4,9 +4,9 @@ Windows 10 and Windows 11 service-bench toolkit for ADB, Fastboot, MediaTek, Qua
 
 The in-browser preview is a simulated station with the same scoring rules. This folder is the desktop build. It reads the PC it runs on.
 
-## Windows online setup (1.4.0 preview)
+## Windows online setup (1.4.1 preview)
 
-Build with Windows PowerShell using `./build-setup.ps1` on x64 Windows 10 or 11. The build creates `outputs/ADHAPro-Setup.exe` and runs an archive extraction test. This unsigned per-user setup downloads revision `2ccdcf355bb8f56c43fb040cc1e0143f2527cd60` from GitHub, uses Python 3.12 (installs the signed x64 runtime when missing), installs dependencies from PyPI into a virtual environment and runs setup_check.py. Update the revision constant in Setup.cs when publishing newer application code. The older installer.cfg targets 1.0 only.
+Build with Windows PowerShell using `./build-setup.ps1` on x64 Windows 10 or 11. The build creates `outputs/ADHAPro-Setup.exe` and runs an archive extraction test. This unsigned per-user setup downloads revision `49f6d18527dcd75f7cc68222ef6719ece2b0707b` from GitHub, uses Python 3.12 (installs the signed x64 runtime when missing), installs dependencies from PyPI into a virtual environment and runs setup_check.py. Update the revision constant in Setup.cs when publishing newer application code. The older installer.cfg targets 1.0 only.
 
 Launch ADHA Pro 1.4 from Start. Logs for installation are in `%LOCALAPPDATA%\Programs\ADHA Pro\setup.log`. Uninstall via Windows Installed apps. Backups, logs, drivers and Python remain.
 
