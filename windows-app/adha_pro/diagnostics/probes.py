@@ -118,14 +118,24 @@ def _service_state(name: str) -> str:
     return "stopped"
 
 
+def platform_tool(name):
+    if os.name == "nt":
+        from adha_pro.main import data_dir
+        for root in (data_dir() / "tools", Path(__file__).resolve().parents[2]):
+            path = root / "platform-tools" / (name + ".exe")
+            if path.is_file():
+                return str(path)
+    return shutil.which(name)
+
+
 def device_probe() -> list[Device]:
     devices: list[Device] = []
-    if shutil.which("adb"):
-        _code, text = run_cmd(["adb", "devices", "-l"])
+    if adb := platform_tool("adb"):
+        _code, text = run_cmd([adb, "devices", "-l"])
         if _code == 0:
             devices.extend(_parse_adb(text))
-    if shutil.which("fastboot"):
-        _code, text = run_cmd(["fastboot", "devices"])
+    if fastboot := platform_tool("fastboot"):
+        _code, text = run_cmd([fastboot, "devices"])
         if _code == 0:
             devices.extend(_parse_fastboot(text))
     if sys.platform.startswith("linux"):

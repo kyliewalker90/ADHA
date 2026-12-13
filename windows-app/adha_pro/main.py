@@ -69,8 +69,11 @@ def main() -> int:
     if os.name != "nt":
         os.umask(0o077)
     _pywin32_dlls()
+    tools = Path(__file__).resolve().parents[1] / "platform-tools"
+    if os.name == "nt" and tools.is_dir():
+        os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH","")
     if sys.argv[1:] == ["--version"]:
-        print("ADHA Pro 1.4.2")
+        print("ADHA Pro 1.4.3")
         return 0
     if sys.argv[1:] == ["--help"]:
         print("ADHA Pro: --version | --diagnostics | --watch | --support PATH | --help")

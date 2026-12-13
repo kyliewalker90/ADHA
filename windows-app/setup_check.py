@@ -11,7 +11,7 @@ root.withdraw()
 root.update()
 root.destroy()
 suite = unittest.TestSuite()
-for name in ("windows_portable","resume","storage","transfer","jobs","encrypted_backup","support"):
+for name in ("reboot","windows_portable","resume","storage","transfer","jobs","encrypted_backup","support"):
     suite.addTests(unittest.defaultTestLoader.discover("tests", pattern="test_" + name + ".py"))
 if not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful():
     sys.exit(1)

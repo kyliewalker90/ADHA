@@ -215,6 +215,13 @@ class AuditorWindow(ctk.CTk):
             ctk.CTkLabel(card, text=device.name, font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", padx=18, pady=(14, 2))
             ctk.CTkLabel(card, text=" / ".join(sorted({d.mode.upper() for d in group})) + "  •  " + device.state, text_color=("#176b59", "#5eead4")).pack(anchor="w", padx=18)
             ctk.CTkLabel(card, text=f"Serial: {device.serial}    USB: {device.vid}:{device.pid}    {device.com_port}", wraplength=760, justify="left").pack(anchor="w", padx=18, pady=(4, 14))
+            from adha_pro.core.reboot import blocked
+            control = next((d for d in group if d.mode in ("adb","fastboot")),device)
+            reason = blocked(control)
+            if reason:
+                ctk.CTkLabel(card,text="Reboot unavailable. " + reason,wraplength=640,justify="left").pack(anchor="w",padx=18,pady=(0,10))
+            else:
+                ctk.CTkButton(card,text="Reboot to…",command=lambda d=control:self._reboot_menu(d)).pack(anchor="w",padx=18,pady=(0,12))
             if os.name == "nt" and any(d.mode == "usb" for d in group):
                 ctk.CTkLabel(card, text="To browse or back up files, unlock your phone and select File Transfer in USB preferences.", wraplength=650, justify="left").pack(anchor="w", padx=18, pady=(0,12))
             elif any(d.mode in {"mtp", "usb"} for d in group):
@@ -611,11 +618,92 @@ class AuditorWindow(ctk.CTk):
                 command=lambda extra=extra, title=label: self._confirm_mtk(title, extra),
             ).pack(anchor="w", pady=4)
 
+    def _reboot_menu(self, device):
+        from adha_pro.core.reboot import inspect_device, restart, blocked, LABELS
+        if self._storage_busy:
+            messagebox.showinfo("Reboot to", "Wait for the current transfer or backup to finish.")
+            return
+        reason = blocked(device)
+        if reason:
+            messagebox.showinfo("Reboot to", reason)
+            return
+        dialog = ctk.CTkToplevel(self)
+        dialog.withdraw()
+        dialog.title("Reboot to")
+        dialog.transient(self)
+        dialog.geometry("510x490")
+        dialog.deiconify()
+        dialog.wait_visibility()
+        dialog.grab_set()
+        header = ctk.CTkLabel(dialog,text="Reboot to",font=ctk.CTkFont(size=24,weight="bold"))
+        header.pack(anchor="w",padx=24,pady=(22,6))
+        note = ctk.CTkLabel(dialog,text="Checking device and current mode…",wraplength=445,justify="left")
+        note.pack(anchor="w",padx=24,pady=8)
+        buttons = ctk.CTkFrame(dialog,fg_color="transparent")
+        buttons.pack(fill="x",padx=24)
+        close = ctk.CTkButton(dialog,text="Cancel",command=dialog.destroy,fg_color="#475569")
+        close.pack(side="bottom",anchor="e",padx=24,pady=18)
+
+        def finish(ok, msg):
+            self._storage_busy = False
+            self.services.logs.add("activity" if ok else "error",msg)
+            if dialog.winfo_exists():
+                dialog.destroy()
+            (messagebox.showinfo if ok else messagebox.showerror)("Reboot to",msg)
+            self.after(1800,self.scan)
+
+        def choose(route, target):
+            if self._storage_busy or not messagebox.askyesno("Confirm restart",
+                    f"Restart {route.model or device.name} ({route.serial}) into {LABELS[target]}?\n\nSave your work first. The USB connection will drop and you may need the phone’s buttons to return to Android.",
+                    parent=dialog,default="no"):
+                return
+            self._storage_busy = True
+            dialog.protocol("WM_DELETE_WINDOW",lambda:None)
+            close.configure(state="disabled")
+            for child in buttons.winfo_children():
+                child.destroy()
+            note.configure(text="Checking the connection and requesting "+LABELS[target]+"…")
+            def send():
+                try:
+                    msg = restart(device,route,target)
+                    self.after(0,finish,True,msg)
+                except Exception as exc:
+                    self.after(0,finish,False,str(exc))
+            threading.Thread(target=send,daemon=True).start()
+
+        def present(route, error):
+            if not dialog.winfo_exists():
+                return
+            if error:
+                note.configure(text=error)
+                return
+            mode = {"yes":"Fastbootd","no":"Bootloader","unknown":"Fastboot"}.get(route.userspace,"ADB · "+route.state)
+            note.configure(text=f"{route.model or device.name}  ·  {route.serial}\n{mode}\n\nAvailable modes vary by model and firmware.")
+            for target in route.targets:
+                ctk.CTkButton(buttons,text=LABELS[target],height=37,anchor="w",
+                              command=lambda t=target:choose(route,t)).pack(fill="x",pady=4)
+
+        def check():
+            try:
+                route = inspect_device(device)
+                self.after(0,present,route,None)
+            except Exception as exc:
+                self.after(0,present,None,str(exc))
+        threading.Thread(target=check,daemon=True).start()
+
+    def _reboot_selected(self, mode, serial):
+        matches = [d for d in self.station.devices if d.mode == mode and d.serial == serial]
+        if len(matches) == 1:
+            self._reboot_menu(matches[0])
+        else:
+            messagebox.showinfo("Reboot to","Select a single connected device and scan again.")
+
     def _adb(self) -> None:
         serials = sorted({d.serial for d in self.station.devices if d.mode.lower() == "adb" and d.serial})
         if serials:
             choice = ctk.CTkOptionMenu(self._host, values=serials)
             choice.pack(anchor="w", pady=8)
+            ctk.CTkButton(self._host,text="Reboot to…",command=lambda:self._reboot_selected("adb",choice.get())).pack(anchor="w",pady=6)
             def apps():
                 self._run_logged(["adb", "-s", choice.get(), "shell", "pm", "list", "packages", "-3"], False)
             def install_apk():
@@ -646,11 +734,8 @@ class AuditorWindow(ctk.CTk):
             ("Start ADB", ["adb", "start-server"]),
             ("Kill server", ["adb", "kill-server"]),
             ("Reconnect", ["adb", "reconnect"]),
-            ("Reboot system", ["adb", "reboot"]),
-            ("Reboot recovery", ["adb", "reboot", "recovery"]),
-            ("Reboot bootloader", ["adb", "reboot", "bootloader"]),
         ):
-            ctk.CTkButton(self._host, text=label, command=lambda a=args: self._run_logged(["adb", "-s", choice.get(), *a[1:]] if serials and a[1] == "reboot" else a, False)).pack(anchor="w", pady=4)
+            ctk.CTkButton(self._host, text=label, command=lambda a=args: self._run_logged(a, False)).pack(anchor="w", pady=4)
 
     def _fastboot(self) -> None:
         serials = sorted({d.serial for d in self.station.devices if d.mode.lower() == "fastboot" and d.serial})
@@ -663,7 +748,7 @@ class AuditorWindow(ctk.CTk):
         def args(*parts):
             return ["fastboot", "-s", choice.get(), *parts]
         ctk.CTkButton(self._host, text="Get device info", command=lambda: self._run_logged(args("getvar", "all"), False)).pack(anchor="w", pady=4)
-        ctk.CTkButton(self._host, text="Reboot device", command=lambda: self._confirm_and_run("Reboot selected device", args("reboot"))).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Reboot to…", command=lambda: self._reboot_selected("fastboot",choice.get())).pack(anchor="w", pady=4)
         ctk.CTkLabel(self._host, text="Advanced operations can erase data or render a phone unbootable.", wraplength=760).pack(anchor="w", pady=12)
         ctk.CTkButton(self._host, text="Unlock bootloader", command=lambda: self._confirm_and_run("Unlock bootloader", args("flashing", "unlock"))).pack(anchor="w", pady=4)
         def flash():
