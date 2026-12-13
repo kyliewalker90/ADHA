@@ -128,7 +128,11 @@ def device_probe() -> list[Device]:
         _code, text = run_cmd(["fastboot", "devices"])
         if _code == 0:
             devices.extend(_parse_fastboot(text))
-    devices.extend(_linux_usb_devices() if sys.platform.startswith("linux") else _wmi_special_modes())
+    if sys.platform.startswith("linux"):
+        devices.extend(_linux_usb_devices())
+    elif os.name == "nt":
+        devices.extend(_wmi_special_modes())
+        devices.extend(_google_usb_devices(_present_usb_ids(), devices))
     return devices
 
 
@@ -196,6 +200,62 @@ def _linux_usb_devices(root: Path = Path("/sys/bus/usb/devices"), dev_root: Path
             state = "MTP/PTP interface detected; " + state
         found.append(Device(mode, name, read(folder, "product"), read(folder, "manufacturer"), "", read(folder, "serial") or folder.name, "unknown", vid, pid, str(node), state))
     return found
+
+
+def _present_usb_ids():
+    """Enumerate currently present USB nodes even without WMI or platform-tools."""
+    import ctypes
+    import logging
+    cm = ctypes.WinDLL("cfgmgr32.dll")
+    flags = 0x00000001 | 0x00000100  # ENUMERATOR | PRESENT
+    for _ in range(3):
+        length = ctypes.c_ulong()
+        if cm.CM_Get_Device_ID_List_SizeW(ctypes.byref(length), "USB", flags):
+            break
+        buf = ctypes.create_unicode_buffer(length.value)
+        result = cm.CM_Get_Device_ID_ListW("USB",buf,length.value,flags)
+        if result == 0:
+            return [s for s in buf[:].split("\0") if s]
+        if result != 0x1A:  # CR_BUFFER_SMALL during a mode switch
+            break
+    logging.warning("Windows USB enumeration unavailable")
+    return []
+
+
+def _google_usb_devices(ids, known):
+    """Never infer storage access or a Pixel model from Google's vendor ID."""
+    seen = {d.serial.casefold() for d in known if d.serial}
+    for instance in ids:
+        parts = instance.split("\\")
+        if len(parts) != 3 or parts[0].upper() != "USB" or "&MI_" in parts[1].upper():
+            continue
+        vid, pid = _vid_pid(instance)
+        serial = parts[-1]
+        if vid != "18D1" or not pid or serial.casefold() in seen:
+            continue
+        if any(d.mode == "mtp" and (d.serial.casefold() == instance.casefold() or
+               _usb_parent(d.serial).casefold() == instance.casefold()) for d in known):
+            continue
+        seen.add(serial.casefold())
+        state = "USB connected · File Transfer not detected"
+        if pid == "4EE7":
+            state = "USB connected · ADB interface · No File Transfer"
+        yield Device("usb", "Google USB device", "", "Google", "", serial,
+                     "unknown", vid, pid, "", state)
+
+
+def _usb_parent(instance):
+    if os.name != "nt" or not instance:
+        return ""
+    import ctypes
+    cm = ctypes.WinDLL("cfgmgr32.dll")
+    child, parent = ctypes.c_ulong(), ctypes.c_ulong()
+    buf = ctypes.create_unicode_buffer(256)
+    if (not cm.CM_Locate_DevNodeW(ctypes.byref(child), instance, 0)
+            and not cm.CM_Get_Parent(ctypes.byref(parent), child, 0)
+            and not cm.CM_Get_Device_IDW(parent, buf, len(buf), 0)):
+        return buf.value
+    return ""
 
 
 def _wmi_special_modes() -> list[Device]:

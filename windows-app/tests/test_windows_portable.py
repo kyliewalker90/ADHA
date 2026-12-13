@@ -20,3 +20,19 @@ class WindowsDeviceTests(unittest.TestCase):
         for name in ("../outside","C:/outside","DCIM/photo:stream","NUL","oops."):
             with self.assertRaises(ValueError):
                 root / name
+
+    def test_google_without_file_transfer(self):
+        from adha_pro.diagnostics.probes import _google_usb_devices
+        ids = [r"USB\VID_18D1&PID_4EE7\ABC",r"USB\VID_18D1&PID_4EE7&MI_00\child",
+               r"USB\VID_1234&PID_4EE7\other"]
+        devices = list(_google_usb_devices(ids, []))
+        self.assertEqual([(d.mode,d.pid,d.serial) for d in devices],[("usb","4EE7","ABC")])
+        self.assertEqual(list(_google_usb_devices(ids,devices)),[])
+        self.assertEqual(list(_google_usb_devices([],[])),[])
+
+    def test_google_with_storage(self):
+        from adha_pro.diagnostics.probes import _google_usb_devices
+        path = r"USB\VID_18D1&PID_4EE1\ABC"
+        entity = SimpleNamespace(Name="Pixel",PNPClass="WPD",DeviceID=path,Present=True)
+        mtp = _windows_devices(SimpleNamespace(Win32_PnPEntity=lambda:[entity]))
+        self.assertEqual(list(_google_usb_devices([path],mtp)),[])

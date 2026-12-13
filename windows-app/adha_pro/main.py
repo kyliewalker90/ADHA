@@ -70,7 +70,7 @@ def main() -> int:
         os.umask(0o077)
     _pywin32_dlls()
     if sys.argv[1:] == ["--version"]:
-        print("ADHA Pro 1.4.0")
+        print("ADHA Pro 1.4.2")
         return 0
     if sys.argv[1:] == ["--help"]:
         print("ADHA Pro: --version | --diagnostics | --watch | --support PATH | --help")

@@ -200,7 +200,7 @@ class AuditorWindow(ctk.CTk):
     def _devices(self) -> None:
         ctk.CTkButton(self._host, text="Scan USB", command=self.scan).pack(anchor="w", pady=8)
         if not self.station.devices:
-            ctk.CTkLabel(self._host, text="No supported USB, MTP/PTP, ADB, Fastboot or service-mode device reported.").pack(anchor="w")
+            ctk.CTkLabel(self._host, text="No supported device visible. If your phone only charges, select File Transfer and check the USB data cable.").pack(anchor="w")
             return
         if os.name != "nt":
             ctk.CTkLabel(self._host, text="USB discovery does not require debugging. MTP/PTP detection does not imply file access.", wraplength=760).pack(anchor="w")
@@ -215,7 +215,9 @@ class AuditorWindow(ctk.CTk):
             ctk.CTkLabel(card, text=device.name, font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", padx=18, pady=(14, 2))
             ctk.CTkLabel(card, text=" / ".join(sorted({d.mode.upper() for d in group})) + "  •  " + device.state, text_color=("#176b59", "#5eead4")).pack(anchor="w", padx=18)
             ctk.CTkLabel(card, text=f"Serial: {device.serial}    USB: {device.vid}:{device.pid}    {device.com_port}", wraplength=760, justify="left").pack(anchor="w", padx=18, pady=(4, 14))
-            if any(d.mode in {"mtp", "usb"} for d in group):
+            if os.name == "nt" and any(d.mode == "usb" for d in group):
+                ctk.CTkLabel(card, text="To browse or back up files, unlock your phone and select File Transfer in USB preferences.", wraplength=650, justify="left").pack(anchor="w", padx=18, pady=(0,12))
+            elif any(d.mode in {"mtp", "usb"} for d in group):
                 ctk.CTkButton(card, text="Browse shared storage", command=lambda: self.show("Files")).pack(anchor="w", padx=18, pady=(0, 12))
 
     def _choose_storage(self):
