@@ -4,13 +4,13 @@ Windows 10 and Windows 11 service-bench toolkit for ADB, Fastboot, MediaTek, Qua
 
 The in-browser preview is a simulated station with the same scoring rules. This folder is the desktop build. It reads the PC it runs on.
 
-## Windows online setup (1.4.1 preview)
+## Windows online setup (1.4.2 preview)
 
-Build with Windows PowerShell using `./build-setup.ps1` on x64 Windows 10 or 11. The build creates `outputs/ADHAPro-Setup.exe` and runs an archive extraction test. This unsigned per-user setup downloads revision `49f6d18527dcd75f7cc68222ef6719ece2b0707b` from GitHub, uses Python 3.12 (installs the signed x64 runtime when missing), installs dependencies from PyPI into a virtual environment and runs setup_check.py. Update the revision constant in Setup.cs when publishing newer application code. The older installer.cfg targets 1.0 only.
+Build with Windows PowerShell using `./build-setup.ps1` on x64 Windows 10 or 11. The build creates `outputs/ADHAPro-Setup.exe` and runs an archive extraction test. This unsigned per-user setup downloads revision `6807718f9c72e34ec8e0c6db0708a2c3cc6e3658` from GitHub, uses Python 3.12 (installs the signed x64 runtime when missing), installs dependencies from PyPI into a virtual environment and runs setup_check.py. Update the revision constant in Setup.cs when publishing newer application code. The older installer.cfg targets 1.0 only.
 
 Launch ADHA Pro 1.4 from Start. Logs for installation are in `%LOCALAPPDATA%\Programs\ADHA Pro\setup.log`. Uninstall via Windows Installed apps. Backups, logs, drivers and Python remain.
 
-For shared storage, unlock the phone, choose USB File Transfer and select its storage from Files or Backup & restore. Native MTP support is experimental. Test a small folder and restore it to an empty location before relying on backups. Private app data and system partitions are excluded. APK operations require an authorized ADB connection.
+Google USB devices can appear before File Transfer when Windows exposes a USB node. A power-only connection cannot identify the phone. For shared storage, unlock the phone, choose USB File Transfer and select its storage from Files or Backup & restore. Native MTP support is experimental. Test a small folder and restore it to an empty location before relying on backups. Private app data and system partitions are excluded. APK operations require an authorized ADB connection.
 
 ## Run from source
 
