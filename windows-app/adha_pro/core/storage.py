@@ -49,7 +49,7 @@ def copy_new(src, dst, bytes_progress=lambda done,total: None, cancelled=lambda:
         raise
 
 def backup(source, destination, progress=lambda msg: None):
-    source, destination = Path(source), Path(destination)
+    source, destination = storage_path(source), Path(destination)
     if not source.is_dir():
         raise ValueError("Select a mounted storage directory")
     if destination.resolve().is_relative_to(source.resolve()):
@@ -73,7 +73,7 @@ def backup(source, destination, progress=lambda msg: None):
     return len(entries)
 
 def restore(backup_dir, target, progress=lambda msg: None):
-    backup_dir, target = Path(backup_dir), Path(target)
+    backup_dir, target = Path(backup_dir), storage_path(target)
     if not target.is_dir():
         raise ValueError("Select a mounted storage directory")
     manifest = json.loads((backup_dir / "manifest.json").read_text())
@@ -82,7 +82,7 @@ def restore(backup_dir, target, progress=lambda msg: None):
     plan = []
     for item in manifest["files"]:
         rel = Path(item["path"])
-        if rel.is_absolute() or ".." in rel.parts or not rel.parts or rel.parts[0] not in FOLDERS:
+        if rel.anchor or any(':' in part or part.endswith((' ','.')) or Path(part).is_reserved() for part in rel.parts) or ".." in rel.parts or not rel.parts or rel.parts[0] not in FOLDERS:
             raise ValueError("Unsafe backup path")
         src, dst = backup_dir / "files" / rel, target / rel
         if not src.resolve().is_relative_to((backup_dir / "files").resolve()) or not dst.resolve().is_relative_to(target.resolve()):
@@ -99,3 +99,12 @@ def restore(backup_dir, target, progress=lambda msg: None):
         except FileExistsError:
             skipped += 1
     return copied, skipped
+
+def storage_path(value):
+    if os.name == 'nt':
+        if isinstance(value,str) and value.startswith('mtp://'):
+            from .portable import reopen
+            return reopen(value)
+        if not isinstance(value,(str,Path)) and hasattr(value,'directory'):
+            return value
+    return Path(value)

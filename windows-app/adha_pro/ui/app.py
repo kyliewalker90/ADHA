@@ -96,8 +96,7 @@ class AuditorWindow(ctk.CTk):
             self.after(700, self._onboarding)
         self._scan_busy = False
         self.after(400, self.scan)
-        if os.name != "nt":
-            self.after(5000, self._refresh_devices)
+        self.after(5000, self._refresh_devices)
 
     def _close_requested(self):
         if self._storage_busy:
@@ -221,6 +220,29 @@ class AuditorWindow(ctk.CTk):
 
     def _choose_storage(self):
         from adha_pro.core.storage import mounts
+        if os.name == 'nt':
+            try:
+                from adha_pro.core.portable import volumes
+                choices = list(volumes())
+                if choices:
+                    picker = ctk.CTkToplevel(self)
+                    picker.title("Select shared storage")
+                    picker.transient(self)
+                    def select(volume):
+                        picker.destroy()
+                        self._storage_root = self._storage_current = volume
+                        self.show(self._title.cget("text"))
+                    for volume in choices:
+                        ctk.CTkButton(picker, text=f"{volume.phone} • {volume.name}", command=lambda v=volume:select(v)).pack(fill="x",padx=20,pady=10)
+                    ctk.CTkButton(picker,text="Choose local folder or drive",command=lambda:(picker.destroy(), self._local_folder())).pack(padx=20,pady=12)
+                    return
+                messagebox.showinfo("Phone storage","No accessible phone storage. Unlock the phone and select USB File Transfer, or choose a local folder.")
+            except Exception as exc:
+                messagebox.showwarning("Phone storage",f"Windows portable storage unavailable: {exc}. You can select a mounted folder instead.")
+        self._local_folder()
+
+    def _local_folder(self):
+        from adha_pro.core.storage import mounts
         found = mounts()
         initial = str(found[0]) if found else str(Path.home())
         path = filedialog.askdirectory(title="Choose phone internal shared storage (mount in file manager first)", initialdir=initial)
@@ -323,13 +345,13 @@ class AuditorWindow(ctk.CTk):
             if job["note"]:
                 ctk.CTkLabel(row,text=job["note"],wraplength=700).pack(anchor="w",padx=10)
             if job["state"] not in {"completed","running"}:
-                ctk.CTkButton(row,text="Resume / retry",command=lambda j=job:self._start_download(Path(j["source"]),Path(j["destination"]))).pack(anchor="w",padx=10,pady=6)
+                ctk.CTkButton(row,text="Resume / retry",command=lambda j=job:self._start_download(j["source"],Path(j["destination"]))).pack(anchor="w",padx=10,pady=6)
 
     def _files(self):
         from adha_pro.core.storage import mounts, copy_new
         from adha_pro.core.resume import download as resume_download
         ctk.CTkLabel(self._host, text="Shared storage · MTP", font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w")
-        ctk.CTkLabel(self._host, text="Unlock the phone, select File Transfer and open it in your Linux file manager first.").pack(anchor="w", pady=6)
+        ctk.CTkLabel(self._host, text="Unlock the phone, select File Transfer, then select its internal storage.").pack(anchor="w", pady=6)
         for mount in mounts():
             ctk.CTkLabel(self._host, text=str(mount)).pack(anchor="w")
         ctk.CTkButton(self._host, text="Select phone storage", command=self._choose_storage).pack(anchor="w", pady=8)
@@ -338,6 +360,8 @@ class AuditorWindow(ctk.CTk):
             return
         ctk.CTkLabel(self._host, text=str(current), wraplength=760).pack(anchor="w")
         try:
+            if not isinstance(current,Path):
+                raise OSError
             usage = shutil.disk_usage(current)
             ctk.CTkLabel(self._host, text=f"Available: {usage.free/1024**3:.1f} GiB / {usage.total/1024**3:.1f} GiB (filesystem reported)").pack(anchor="w")
         except OSError:

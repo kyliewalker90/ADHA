@@ -68,8 +68,9 @@ def _report_startup_failure() -> None:
 def main() -> int:
     if os.name != "nt":
         os.umask(0o077)
+    _pywin32_dlls()
     if sys.argv[1:] == ["--version"]:
-        print("ADHA Pro 1.1.0 RC1")
+        print("ADHA Pro 1.4.0")
         return 0
     if sys.argv[1:] == ["--help"]:
         print("ADHA Pro: --version | --diagnostics | --watch | --support PATH | --help")
@@ -118,7 +119,6 @@ def main() -> int:
         print(json.dumps({"station": asdict(station), "evaluation": asdict(evaluate(station)), "note": note}, indent=2))
         return 0
     try:
-        _pywin32_dlls()
         from adha_pro.ui.app import AuditorWindow, Services
 
         services = Services(data_dir())

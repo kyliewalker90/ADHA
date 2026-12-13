@@ -6,7 +6,7 @@ import struct
 from pathlib import Path
 from Crypto.Cipher import AES
 from Crypto.Protocol.KDF import scrypt
-from .storage import FOLDERS, digest
+from .storage import storage_path, FOLDERS, digest
 
 MAGIC = b"ADHAENC1"
 CHUNK = 1024 * 1024
@@ -38,7 +38,7 @@ def read_record(inp, key, header, index):
     return cipher.decrypt_and_verify(exact(size), tag)
 
 def create(source, archive, password, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS, bytes_progress=lambda done,total: None):
-    source, archive = Path(source), Path(archive)
+    source, archive = storage_path(source), Path(archive)
     if not source.is_dir():
         raise ValueError("Select shared storage")
     if archive.resolve().is_relative_to(source.resolve()):
@@ -112,7 +112,7 @@ def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=la
             raise ValueError("Invalid file record")
         meta = json.loads(record[1:])
         rel = Path(meta["path"])
-        if rel.is_absolute() or ".." in rel.parts or len(rel.parts)<2 or rel.parts[0] not in FOLDERS or rel in seen:
+        if rel.anchor or any(':' in part or part.endswith((' ','.')) or Path(part).is_reserved() for part in rel.parts) or ".." in rel.parts or len(rel.parts)<2 or rel.parts[0] not in FOLDERS or rel in seen:
             raise ValueError("Unsafe or duplicate path")
         seen.add(rel)
         remaining = meta["size"]
@@ -171,7 +171,7 @@ def verify(archive, password, progress=lambda msg: None, cancelled=lambda: False
         return _walk(inp,key,header,progress=progress,cancelled=cancelled)[2]
 
 def restore(archive, target, password, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS, bytes_progress=lambda done,total: None):
-    target = Path(target)
+    target = storage_path(target)
     if not target.is_dir():
         raise ValueError("Select shared storage")
     # Two authenticated passes on the same open file, without plaintext staging.

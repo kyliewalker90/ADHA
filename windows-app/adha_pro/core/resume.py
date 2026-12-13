@@ -2,12 +2,12 @@
 import stat
 import os
 from pathlib import Path
-from .storage import digest
+from .storage import storage_path, digest
 
 CHUNK = 1024 * 1024
 
 def download(source, destination, progress=lambda done,total: None, cancelled=lambda: False):
-    source, destination = Path(source), Path(destination)
+    source, destination = storage_path(source), Path(destination)
     if source.is_symlink() or not source.is_file():
         raise ValueError("Select a regular source file")
     if destination.exists() or destination.is_symlink():
@@ -15,7 +15,9 @@ def download(source, destination, progress=lambda done,total: None, cancelled=la
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_name(destination.name + ".adha-part")
     total = source.stat().st_size
-    flags = os.O_RDWR | os.O_CREAT | getattr(os,"O_NOFOLLOW",0)
+    if partial.is_symlink():
+        raise ValueError("Unsafe partial file")
+    flags = getattr(os,"O_BINARY",0) | os.O_RDWR | os.O_CREAT | getattr(os,"O_NOFOLLOW",0)
     fd = os.open(partial, flags, 0o600)
     with os.fdopen(fd,"r+b") as out, source.open("rb") as inp:
         if not stat.S_ISREG(os.fstat(out.fileno()).st_mode) or os.fstat(out.fileno()).st_nlink != 1:
@@ -53,6 +55,10 @@ def download(source, destination, progress=lambda done,total: None, cancelled=la
         if digest(source) != digest(partial):
             raise IOError("Download checksum mismatch; partial file retained")
         # Keep the exclusive lock until publication is complete.
+        if os.name == "nt":
+            out.close()
+            partial.rename(destination)
+            return destination
         os.link(partial,destination)
         partial.unlink()
     return destination

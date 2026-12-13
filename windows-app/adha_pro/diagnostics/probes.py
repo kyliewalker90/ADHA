@@ -202,16 +202,33 @@ def _wmi_special_modes() -> list[Device]:
     if os.name != "nt":
         return []
     try:
+        import pythoncom
         import wmi
     except ImportError:
         return []
     found: list[Device] = []
     try:
-        client = wmi.WMI()
+        pythoncom.CoInitialize()
+        try:
+            return _windows_devices(wmi.WMI())
+        finally:
+            pythoncom.CoUninitialize()
+    except Exception:
+        import logging
+        logging.exception("Windows device scan failed")
+        return []
+
+def _windows_devices(client):
+    found = []
+    try:
         for entity in client.Win32_PnPEntity():
             name = entity.Name or ""
             device_id = entity.DeviceID or ""
             vid, pid = _vid_pid(device_id)
+            if getattr(entity,"Present",None) is False:
+                continue
+            if getattr(entity,"PNPClass","") == "WPD" or "mtp" in name.lower():
+                found.append(Device("mtp",name or "Portable device","","","",device_id,"unknown",vid,pid,"","connected"))
             if vid == "0E8D" and pid in {"2000", "0003", "2001"}:
                 found.append(Device("mtk-preloader", "MediaTek preloader", "", "MediaTek", "", device_id, "unknown", vid, pid, _com_port(name), "preloader"))
             if "9008" in name or (vid == "05C6" and pid == "9008"):

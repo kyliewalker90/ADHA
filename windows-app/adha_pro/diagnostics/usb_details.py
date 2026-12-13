@@ -2,6 +2,17 @@ import os
 from pathlib import Path
 
 def details(root=Path("/sys/bus/usb/devices")):
+    if os.name == "nt":
+        import pythoncom, wmi
+        from .probes import _vid_pid
+        pythoncom.CoInitialize()
+        try:
+            return [dict(product=d.Name,vid=_vid_pid(d.DeviceID)[0],pid=_vid_pid(d.DeviceID)[1],
+                         driver=d.Service,status=d.Status,device_class=d.PNPClass,error=d.ConfigManagerErrorCode)
+                    for d in wmi.WMI().Win32_PnPEntity()
+                    if (d.DeviceID or "").upper().startswith("USB\\") and d.Present is not False]
+        finally:
+            pythoncom.CoUninitialize()
     root = Path(root)
     def read(p):
         try:
