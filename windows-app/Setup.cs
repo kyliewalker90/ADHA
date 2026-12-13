@@ -9,9 +9,9 @@ using Microsoft.Win32;
 using System.Threading.Tasks;
 using System.Reflection;
 [assembly: AssemblyTitle("ADHA Pro Setup")]
-[assembly: AssemblyVersion("1.4.2.0")]
+[assembly: AssemblyVersion("1.4.3.0")]
 class Setup : Form {
- const string rev = "6807718f9c72e34ec8e0c6db0708a2c3cc6e3658";
+ const string rev = "c449ae5e3b7a346ef16fa81debe5d1be186eea37";
  const string title = "ADHA Pro 1.4";
  static string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","ADHA Pro");
  static string log = Path.Combine(home,"setup.log");
@@ -26,7 +26,7 @@ class Setup : Form {
   BackColor=Color.White; Font=new Font("Segoe UI",10); MaximizeBox=false; FormBorderStyle=FormBorderStyle.FixedDialog;
   Controls.Add(new Label{Text=title,Location=new Point(26,22),AutoSize=true,Font=new Font("Segoe UI",21,FontStyle.Bold),ForeColor=Color.FromArgb(20,54,90)});
   status.SetBounds(30,83,480,93);
-  status.Text="Install for this Windows account. Setup downloads the app and its dependencies, including Python 3.12 if needed. Internet required.\r\n\r\nExisting backups and drivers are left in place.";
+  status.Text="Install for this Windows account. Setup downloads the app and Google Android platform-tools, including Python 3.12 if needed. Internet required.\r\n\r\nExisting backups and drivers are left in place.";
   bar.SetBounds(30,185,480,6);
   start.SetBounds(347,215,163,42); start.Text="Install"; start.BackColor=Color.FromArgb(14,92,132);start.ForeColor=Color.White;start.FlatStyle=FlatStyle.Flat;
   Controls.AddRange(new Control[]{status,bar,start});
@@ -93,6 +93,13 @@ class Setup : Form {
    var zip=Path.Combine(dir,"app.zip");
    web.DownloadFile("https://codeload.github.com/kyliewalker90/ADHA/zip/"+rev,zip);
    Step("Extracting application files...");Extract(zip,dir);File.Delete(zip);
+   Step("Downloading Android platform-tools from Google...");
+   web.DownloadFile("https://dl.google.com/android/repository/platform-tools-latest-windows.zip",zip);
+   ZipFile.ExtractToDirectory(zip,dir);File.Delete(zip);
+   foreach(string tool in new[]{"adb.exe","fastboot.exe"}){
+    var path=Path.Combine(dir,"platform-tools",tool);
+    Run(path,tool=="adb.exe"?"version":"--version",dir);
+   }
    Step("Preparing a private Python environment...");
    Run(py,"-I -m venv env",dir);
    var python=Path.Combine(dir,@"env\Scripts\python.exe");
@@ -106,7 +113,7 @@ class Setup : Form {
    dynamic link=shell.CreateShortcut(shortcut);
    link.TargetPath=Path.Combine(dir,@"env\Scripts\pythonw.exe");link.Arguments="-X utf8 -m adha_pro";link.WorkingDirectory=dir;link.Save();
    using(var k=Registry.CurrentUser.CreateSubKey(reg)){
-    k.SetValue("DisplayName",title);k.SetValue("DisplayVersion","1.4.2");k.SetValue("InstallLocation",dir);k.SetValue("UninstallString",Q(setup)+" /uninstall");
+    k.SetValue("DisplayName",title);k.SetValue("DisplayVersion","1.4.3");k.SetValue("InstallLocation",dir);k.SetValue("UninstallString",Q(setup)+" /uninstall");
    }
   }
  }
@@ -114,7 +121,7 @@ class Setup : Form {
   string dir=Path.GetDirectoryName(Application.ExecutablePath);
   if(!String.Equals((string)Registry.GetValue(@"HKEY_CURRENT_USER\"+reg,"InstallLocation",""),dir,StringComparison.OrdinalIgnoreCase)||!String.Equals(Path.GetDirectoryName(dir),home,StringComparison.OrdinalIgnoreCase)||!Path.GetFileName(dir).StartsWith("build-"))return;
   if(MessageBox.Show("Remove ADHA Pro? Backups, logs, Python and drivers will remain.",title,MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-  foreach(string name in new[]{"env","adha_pro","packages","tests","__pycache__"}){
+  foreach(string name in new[]{"platform-tools","env","adha_pro","packages","tests","__pycache__"}){
    string p=Path.Combine(dir,name);if(Directory.Exists(p))Directory.Delete(p,true);
   }
   foreach(string name in new[]{"schema.sql","requirements.txt","setup_check.py"})File.Delete(Path.Combine(dir,name));
