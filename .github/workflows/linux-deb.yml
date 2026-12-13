@@ -36,13 +36,13 @@ jobs:
 
       - name: Verify package metadata
         run: |
-          dpkg-deb --info public/adha-pro_1.1.0~rc1_amd64.deb
-          dpkg-deb --contents public/adha-pro_1.1.0~rc1_amd64.deb
+          dpkg-deb --info public/adha-pro_1.4.4_amd64.deb
+          dpkg-deb --contents public/adha-pro_1.4.4_amd64.deb
 
       - name: Verify installed launcher and GUI runtime
         run: |
           set -eux
-          pkg=public/adha-pro_1.1.0~rc1_amd64.deb
+          pkg=public/adha-pro_1.4.4_amd64.deb
           test "$(dpkg-deb -f "$pkg" Package)" = "adha-pro"
           test "$(dpkg-deb -f "$pkg" Architecture)" = "amd64"
           mkdir -p "$RUNNER_TEMP/adha-unpack"
@@ -63,7 +63,7 @@ jobs:
 
       - name: Install package and test desktop startup
         run: |
-          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.1.0~rc1_amd64.deb
+          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.4.4_amd64.deb
           root=/usr/lib/adha-pro
           export PYTHONPATH="$root"
           export LD_LIBRARY_PATH="$root/python/lib"
@@ -81,7 +81,7 @@ jobs:
           adha-pro --diagnostics > "$RUNNER_TEMP/adha-diagnostics.json"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["station"]["env"]["os_name"].startswith("Linux")' "$RUNNER_TEMP/adha-diagnostics.json"
           unzip -t "$RUNNER_TEMP/adha-support.zip"
-          (cd public && sha256sum adha-pro_1.1.0~rc1_amd64.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd public && sha256sum adha-pro_1.4.4_amd64.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
           adb version
           fastboot --version
 
@@ -92,17 +92,17 @@ jobs:
           sudo apt-get install -y --allow-downgrades "$RUNNER_TEMP/adha-pro_1.0.2_amd64.deb"
           mkdir -p "$HOME/.adha/backups"
           printf "preserve me" > "$HOME/.adha/backups/upgrade-test.txt"
-          sudo apt-get install -y ./public/adha-pro_1.1.0~rc1_amd64.deb
+          sudo apt-get install -y ./public/adha-pro_1.4.4_amd64.deb
           test "$(cat "$HOME/.adha/backups/upgrade-test.txt")" = "preserve me"
           adha-pro --diagnostics > /dev/null
 
       - name: Verify reinstall and removal
         run: |
-          sudo apt-get install -y --reinstall ./public/adha-pro_1.1.0~rc1_amd64.deb
+          sudo apt-get install -y --reinstall ./public/adha-pro_1.4.4_amd64.deb
           adha-pro --diagnostics > /dev/null
           sudo apt-get remove -y adha-pro
           test ! -e /usr/bin/adha-pro
-          sudo apt-get install -y ./public/adha-pro_1.1.0~rc1_amd64.deb
+          sudo apt-get install -y ./public/adha-pro_1.4.4_amd64.deb
           adha-pro --diagnostics > /dev/null
 
       - name: Upload Debian installer
@@ -110,7 +110,7 @@ jobs:
         with:
           name: adha-pro-deb-amd64
           path: |
-            public/adha-pro_1.1.0~rc1_amd64.deb
+            public/adha-pro_1.4.4_amd64.deb
             public/SHA256SUMS
           if-no-files-found: error
           retention-days: 30

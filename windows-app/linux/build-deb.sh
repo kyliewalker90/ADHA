@@ -74,7 +74,7 @@ PYTHONPATH="$app" PYTHONNOUSERSITE=1 \
     LD_LIBRARY_PATH="$app/python/lib" \
     "$app/python/bin/python3" -c "import tkinter, customtkinter, PIL, psutil, requests; print('imports-ok', tkinter.TkVersion)"
 mkdir -p "$root/public"
-out="$root/public/adha-pro_1.1.0~rc1_amd64.deb"
+out="$root/public/adha-pro_1.4.4_amd64.deb"
 dpkg-deb --root-owner-group -Zxz --build "$stage" "$out"
 dpkg-deb -I "$out"
 echo "wrote $out"
