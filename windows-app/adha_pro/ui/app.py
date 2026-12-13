@@ -865,6 +865,54 @@ class AuditorWindow(ctk.CTk):
         ctk.CTkButton(self._host, text="Open issue tracker", command=lambda: webbrowser.open("https://github.com/kyliewalker90/ADHA/issues")).pack(anchor="w", pady=8)
 
     def _settings(self) -> None:
+        from adha_pro import __version__
+        from adha_pro.core.updates import check
+        import webbrowser
+        panel = ctk.CTkFrame(self._host, corner_radius=14)
+        panel.pack(fill="x", pady=(0,16))
+        ctk.CTkLabel(panel,text=f"ADHA Pro  {__version__}",font=ctk.CTkFont(size=20,weight="bold")).pack(anchor="w",padx=18,pady=(16,4))
+        info = ctk.CTkLabel(panel,text="Check GitHub for stable releases. Downloads are manual.",wraplength=620,justify="left")
+        info.pack(anchor="w",padx=18,pady=4)
+        def render():
+            if not panel.winfo_exists():
+                return
+            message,url = getattr(self,"_update_result",("",None))
+            if message:
+                info.configure(text=message)
+            review.pack_forget()
+            if url:
+                review.configure(command=lambda:webbrowser.open(url))
+                review.pack(side="left",padx=4,pady=14)
+            action.configure(state="normal")
+        def start():
+            if getattr(self,"_checking_updates",False):
+                return
+            self._checking_updates = True
+            self._update_result = ("Checking GitHub…",None)
+            render()
+            action.configure(state="disabled")
+            def worker():
+                try:
+                    self._update_result = check()
+                except Exception:
+                    self._update_result = ("Check failed. Try again later.",None)
+                finally:
+                    self._checking_updates = False
+            threading.Thread(target=worker,daemon=True).start()
+            poll()
+        def poll():
+            if not panel.winfo_exists():
+                return
+            if getattr(self,"_checking_updates",False):
+                action.configure(state="disabled")
+                panel.after(200,poll)
+            else:
+                render()
+        action = ctk.CTkButton(panel,text="Check for updates",command=start)
+        action.pack(side="left",padx=18,pady=14)
+        review = ctk.CTkButton(panel,text="View releases on GitHub")
+        render()
+        poll()
         appearance = ctk.CTkOptionMenu(self._host, values=["dark", "light", "system"], command=ctk.set_appearance_mode)
         appearance.set("dark")
         appearance.pack(anchor="w", pady=8)

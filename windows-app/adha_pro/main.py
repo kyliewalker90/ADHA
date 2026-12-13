@@ -73,7 +73,7 @@ def main() -> int:
     if os.name == "nt" and tools.is_dir():
         os.environ["PATH"] = str(tools) + os.pathsep + os.environ.get("PATH","")
     if sys.argv[1:] == ["--version"]:
-        print("ADHA Pro 1.4.3")
+        print("ADHA Pro 1.4.4")
         return 0
     if sys.argv[1:] == ["--help"]:
         print("ADHA Pro: --version | --diagnostics | --watch | --support PATH | --help")
