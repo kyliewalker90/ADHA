@@ -1,0 +1,157 @@
+<#
+.SYNOPSIS
+Exercises the real ADHA Pro Windows installer and Start-menu launch.
+
+.DESCRIPTION
+Run in an interactive Windows 10/11 x64 VM with network access, as a
+standard user, from a clean snapshot without ADHA. Use x64 Windows
+PowerShell (-STA). Build the installer separately and copy it to the VM;
+the test VM must not have Python 3.12 for NoPython. Revert the snapshot
+afterwards. The script does not change execution policy or remove software.
+
+Run NoPython first. To cover the original failure path, restore the clean
+snapshot, install the official x64 Python 3.12 for this user, then rerun
+with ExistingPython. The initial app welcome dialog may be dismissed
+with No. If setup fails, inspect setup.log locally before sharing it.
+
+.EXAMPLE
+.\test-clean-install.ps1 -Installer C:\staging\ADHAPro-Setup.exe
+
+.EXAMPLE
+.\test-clean-install.ps1 -Installer C:\staging\ADHAPro-Setup.exe -Scenario ExistingPython
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)] [string] $Installer,
+    [ValidateSet('NoPython', 'ExistingPython')] [string] $Scenario = 'NoPython',
+    [ValidateRange(30, 1800)] [int] $InstallTimeoutSeconds = 900
+)
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+if (-not [Environment]::Is64BitProcess -or -not [Environment]::UserInteractive -or
+    [Threading.Thread]::CurrentThread.GetApartmentState() -ne 'STA') {
+    throw 'Run in an interactive x64 Windows PowerShell session in STA mode.'
+}
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+if ($identity.Groups | Where-Object { $_.Value -eq 'S-1-5-32-544' }) {
+    throw 'Use a standard Windows account, not an administrator account.'
+}
+$appHome = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\ADHA Pro'
+$log = Join-Path $appHome 'setup.log'
+$uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ADHAPro14'
+$linkPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'ADHA Pro 1.4.lnk'
+foreach ($path in @($appHome, $uninstall, $linkPath)) {
+    if (Test-Path -LiteralPath $path) { throw "Not a clean ADHA snapshot: $path exists." }
+}
+
+$pythonKeys = @(
+    'HKCU:\Software\Python\PythonCore\3.12\InstallPath',
+    'HKLM:\Software\Python\PythonCore\3.12\InstallPath'
+)
+$registeredPython = $null
+foreach ($key in $pythonKeys) {
+    if (-not (Test-Path -LiteralPath $key)) { continue }
+    $root = (Get-Item -LiteralPath $key).GetValue('')
+    if (-not $root) { continue }
+    $candidate = Join-Path $root 'python.exe'
+    if (Test-Path -LiteralPath $candidate -PathType Leaf) {
+        $registeredPython = $candidate
+        break
+    }
+}
+if ($Scenario -eq 'NoPython' -and $registeredPython) {
+    throw 'NoPython requires a VM without a registered x64 Python 3.12.'
+}
+if ($Scenario -eq 'ExistingPython' -and -not $registeredPython) {
+    throw 'ExistingPython requires the official registered x64 Python 3.12.'
+}
+
+function Wait-ForResult([string] $Description, [int] $Seconds, [scriptblock] $Probe) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    while ($timer.Elapsed.TotalSeconds -lt $Seconds) {
+        $result = & $Probe
+        if ($result) { return $result }
+        Start-Sleep -Milliseconds 500
+    }
+    throw "Timed out waiting for $Description."
+}
+
+Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+$installerPath = (Resolve-Path -LiteralPath $Installer).ProviderPath
+$setup = Start-Process -FilePath $installerPath -PassThru
+try {
+    $installButton = Wait-ForResult 'the Setup Install button' 45 {
+        $setup.Refresh()
+        if ($setup.HasExited) { throw "Setup exited before showing Install (code $($setup.ExitCode))." }
+        if ($setup.MainWindowHandle -eq [IntPtr]::Zero) { return }
+        $window = [Windows.Automation.AutomationElement]::FromHandle($setup.MainWindowHandle)
+        $name = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty, 'Install')
+        $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $name)
+        if ($button -and $button.Current.IsEnabled) { $button }
+    }
+    $installButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+
+    $null = Wait-ForResult 'successful installation' $InstallTimeoutSeconds {
+        $setup.Refresh()
+        if ($setup.HasExited) { throw "Setup exited before writing the installation record (code $($setup.ExitCode))." }
+        $window = [Windows.Automation.AutomationElement]::FromHandle($setup.MainWindowHandle)
+        $closeName = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::NameProperty, 'Close')
+        $closeButton = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $closeName)
+        if (-not $closeButton -or -not $closeButton.Current.IsEnabled) { return }
+        if (-not (Test-Path -LiteralPath $uninstall) -or -not (Test-Path -LiteralPath $linkPath)) {
+            throw 'Setup ended without an uninstall entry and Start-menu shortcut.'
+        }
+        $closeButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+        $true
+    }
+
+    $entry = Get-ItemProperty -LiteralPath $uninstall
+    $dir = [IO.Path]::GetFullPath($entry.InstallLocation)
+    if ((Split-Path -Parent $dir) -ine $appHome -or (Split-Path -Leaf $dir) -notlike 'build-*') {
+        throw "Unexpected installation location: $dir"
+    }
+    foreach ($relative in @('Setup.exe', 'env\Scripts\python.exe', 'env\Scripts\pythonw.exe',
+                            'adha_pro\main.py', 'platform-tools\adb.exe', 'platform-tools\fastboot.exe')) {
+        if (-not (Test-Path -LiteralPath (Join-Path $dir $relative) -PathType Leaf)) {
+            throw "Installation is missing $relative."
+        }
+    }
+    $setupLog = Get-Content -LiteralPath $log -Raw
+    if ($setupLog -notmatch 'Preparing a private Python environment' -or
+        $setupLog -notmatch 'Creating the Start menu shortcut' -or
+        $setupLog -match 'Process launch failed:') {
+        throw 'The setup log is missing expected milestones or shows a process-launch failure.'
+    }
+    $downloadedPython = $setupLog.Contains('Downloading Python 3.12.10')
+    if ($downloadedPython -ne ($Scenario -eq 'NoPython')) {
+        throw "Setup took the wrong Python path for scenario $Scenario."
+    }
+    if ($registeredPython -and -not $setupLog.Contains("Python executable: $registeredPython")) {
+        throw 'Setup did not use the expected registered Python executable.'
+    }
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($linkPath)
+    if ($shortcut.TargetPath -ine (Join-Path $dir 'env\Scripts\pythonw.exe') -or
+        $shortcut.WorkingDirectory -ine $dir -or $shortcut.Arguments -cne '-X utf8 -m adha_pro') {
+        throw 'The Start-menu shortcut does not launch the installed application.'
+    }
+
+    # A Windows venv may spawn a second pythonw process; don't rely on a
+    # PID returned by launching the .lnk. Look for a new app window in this session.
+    $sessionId = (Get-Process -Id $PID).SessionId
+    $prior = @(Get-Process -Name pythonw -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Id)
+    Start-Process -FilePath $linkPath
+    $app = Wait-ForResult 'the ADHA Pro desktop window (dismiss the welcome prompt if shown)' 90 {
+        Get-Process -Name pythonw -ErrorAction SilentlyContinue |
+            Where-Object { $_.SessionId -eq $sessionId -and $_.Id -notin $prior -and $_.Responding -and
+                $_.MainWindowTitle -match '^(Android Driver Health Auditor Pro|ADHA Pro .+)$' } |
+            Select-Object -First 1
+    }
+    Write-Host "PASS [$Scenario]: real setup, private Python, Start-menu shortcut, and GUI ($($app.MainWindowTitle))."
+    Write-Host "Installer SHA-256: $((Get-FileHash -LiteralPath $installerPath -Algorithm SHA256).Hash)"
+} catch {
+    Write-Warning "Setup log (inspect locally): $log"
+    throw
+}
