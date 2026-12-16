@@ -60,14 +60,16 @@ class AuditorWindow(ctk.CTk):
         self.minsize(960, 640)
         self.grid_columnconfigure(1, weight=1)
         self.grid_rowconfigure(0, weight=1)
-        self._nav = ctk.CTkFrame(self, width=220, corner_radius=0, fg_color=("#dce5ef", "#111c30"))
-        self._nav.grid(row=0, column=0, sticky="nsw")
+        self._nav = ctk.CTkScrollableFrame(self, width=206, corner_radius=0, fg_color=("#dce5ef", "#111c30"))
+        self._nav.grid(row=0, column=0, sticky="nsew")
         self._body = ctk.CTkFrame(self, fg_color="transparent")
         self._body.grid(row=0, column=1, sticky="nsew", padx=16, pady=16)
         self._body.grid_columnconfigure(0, weight=1)
         self._body.grid_rowconfigure(1, weight=1)
         ctk.CTkLabel(self._nav, text="ADHA Pro", font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w", padx=16, pady=(18, 4))
-        ctk.CTkLabel(self._nav, text="ANDROID DEVICE STUDIO", text_color="#9aa3ad").pack(anchor="w", padx=16, pady=(0, 12))
+        from adha_pro import __version__
+        ctk.CTkLabel(self._nav, text=f"VERSION  {__version__}", text_color="#9aa3ad").pack(anchor="w", padx=16, pady=(0, 12))
+        self._nav_buttons = {}
         for name in (
             "Dashboard",
             "Devices",
@@ -85,7 +87,9 @@ class AuditorWindow(ctk.CTk):
             "Support & diagnostics",
             "Settings",
         ):
-            ctk.CTkButton(self._nav, text=name, anchor="w", height=36, corner_radius=8, fg_color="transparent", hover_color=("#c5d5e5", "#243750"), text_color=("#17283e", "#e2e8f0"), command=lambda n=name: self.show(n)).pack(fill="x", padx=12, pady=3)
+            button = ctk.CTkButton(self._nav, text=name, anchor="w", height=34, corner_radius=8, fg_color="transparent", hover_color=("#c5d5e5", "#243750"), text_color=("#17283e", "#e2e8f0"), command=lambda n=name: self.show(n))
+            button.pack(fill="x", padx=12, pady=2)
+            self._nav_buttons[name] = button
         self._title = ctk.CTkLabel(self._body, text="Dashboard", font=ctk.CTkFont(size=30, weight="bold"))
         self._title.grid(row=0, column=0, sticky="w")
         self._host = ctk.CTkScrollableFrame(self._body, fg_color="transparent")
@@ -117,6 +121,8 @@ class AuditorWindow(ctk.CTk):
         self.after(400, lambda: self.attributes("-topmost", False))
 
     def show(self, name: str) -> None:
+        for label, button in self._nav_buttons.items():
+            button.configure(fg_color=("#a9dfd1", "#155449") if label == name else "transparent")
         self._title.configure(text=name)
         for child in self._host.winfo_children():
             child.destroy()
@@ -254,12 +260,19 @@ class AuditorWindow(ctk.CTk):
         from adha_pro.core.storage import mounts
         found = mounts()
         initial = str(found[0]) if found else str(Path.home())
-        path = filedialog.askdirectory(title="Choose phone internal shared storage (mount in file manager first)", initialdir=initial)
+        path = filedialog.askdirectory(title="Choose a local folder or mounted phone storage", initialdir=initial)
         if path:
             self._storage_root = self._storage_current = Path(path)
             self.show(self._title.cget("text"))
 
-    def _storage_job(self, title, job):
+    def _job_phase(self, text):
+        def update():
+            if self._storage_busy and self._job_label.winfo_exists():
+                self._job_label.configure(text=text)
+                self._job_bar.set(0)
+        self.after(0, update)
+
+    def _storage_job(self, title, job, on_success=None):
         if self._storage_busy:
             messagebox.showinfo(title, "Another transfer is running.")
             return
@@ -269,31 +282,48 @@ class AuditorWindow(ctk.CTk):
         self._transfer_started = time.monotonic()
         self._transfer_count = 0
         self._last_progress = 0
-        status = ctk.CTkLabel(self._host, text="Working…")
-        status.pack(anchor="w", pady=8)
-        cancel = ctk.CTkButton(self._host, text="Pause download" if title == "Download" else "Cancel transfer", command=self._cancel_transfer.set)
-        if title in {"Upload", "Download", "Encrypted backup", "Encrypted restore", "Verify backup"}:
-            cancel.pack(anchor="w", pady=4)
+        strip = ctk.CTkFrame(self._body, corner_radius=12)
+        strip.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        self._job_label = ctk.CTkLabel(strip, text=title)
+        self._job_label.pack(side="left", padx=14, pady=10)
+        if title in {"Upload", "Download", "Encrypted backup", "Encrypted restore", "Verify backup", "Restore preview"}:
+            cancel = ctk.CTkButton(strip, width=96, text="Pause" if title == "Download" else "Cancel",
+                                   command=self._cancel_transfer.set)
+            cancel.pack(side="right", padx=12)
+        self._job_bar = ctk.CTkProgressBar(strip, progress_color="#32bb9a")
+        self._job_bar.set(0)
+        self._job_bar.pack(side="left", fill="x", expand=True, padx=10)
+
         def work():
+            result = None
+            private = title in {"Restore preview", "Encrypted restore", "Encrypted backup", "Verify backup"}
             try:
                 result = job()
-                ok, note = True, str(result)
+                ok = True
+                note = f"Verified {len(result.entries)} files" if on_success else str(result)
             except Exception as exc:
-                import logging
-                logging.exception("Storage operation failed: %s", title)
-                ok, note = False, str(exc)
+                ok = False
+                note = str(exc)
+                if not private:
+                    import logging
+                    logging.exception("Storage operation failed: %s", title)
+                elif note == "MAC check failed":
+                    note = "Wrong password or damaged backup. Check the password and try again."
+
             def done():
                 self._storage_busy = False
                 self.title("Android Driver Health Auditor Pro")
                 self._title.configure(text_color=("#17283e", "#e2e8f0"))
-                self.services.logs.add("activity" if ok else "error", title + ": " + note)
-                if status.winfo_exists():
-                    status.configure(text=note)
-                if cancel.winfo_exists():
-                    cancel.destroy()
-                if self._title.cget("text") == "Transfers":
-                    self.show("Transfers")
-                (messagebox.showinfo if ok else messagebox.showerror)(title, note)
+                strip.destroy()
+                summary = "Operation did not complete" if private and not ok else note
+                self.services.logs.add("activity" if ok else "error", title + ": " + summary)
+                page = self._title.cget("text")
+                if page == "Transfers" or (page == "Backup & restore" and title == "Encrypted backup"):
+                    self.show(page)
+                if ok and on_success:
+                    on_success(result)
+                else:
+                    (messagebox.showinfo if ok else messagebox.showerror)(title, note)
             self.after(0, done)
         threading.Thread(target=work, daemon=True).start()
 
@@ -401,27 +431,68 @@ class AuditorWindow(ctk.CTk):
         from adha_pro.core import encrypted_backup
         from adha_pro.core.storage import backup, restore, FOLDERS
         from datetime import datetime
-        ctk.CTkLabel(self._host, text="Protect your personal files", font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w")
-        ctk.CTkLabel(self._host, text="Shared storage only: " + ", ".join(FOLDERS) + ". No apps, private app data or system partitions.", wraplength=760).pack(anchor="w", pady=8)
-        ctk.CTkButton(self._host, text="Select phone storage", command=self._choose_storage).pack(anchor="w", pady=6)
-        ctk.CTkLabel(self._host, text="Local backup library", font=ctk.CTkFont(size=18, weight="bold")).pack(anchor="w", pady=8)
+        from adha_pro.ui.recovery import panel, launch_preview, MUTED, ACTION, HOVER, capacity
+        root = self._storage_root
+        hero = panel(self._host)
+        hero.pack(fill="x", pady=(0, 12))
+        ctk.CTkLabel(hero, text="Restore preview", font=ctk.CTkFont(size=23, weight="bold")).pack(
+            anchor="w", padx=20, pady=(16, 0))
+        ctk.CTkLabel(hero, text="Search an encrypted backup or compare it with storage before copying files.",
+                     text_color=MUTED, wraplength=590, justify="left").pack(anchor="w", padx=20, pady=4)
+        actions = ctk.CTkFrame(hero, fg_color="transparent")
+        actions.pack(fill="x", padx=20, pady=(8, 14))
+        ctk.CTkButton(actions, text="Open backup…", height=38, fg_color=ACTION, hover_color=HOVER,
+                      command=lambda: launch_preview(self, destination=root)).pack(side="left")
+        ctk.CTkButton(actions, text="Select storage…", height=38, command=self._choose_storage).pack(
+            side="left", padx=10)
+        ctk.CTkButton(actions, text="Local folder…", height=38, command=self._local_folder).pack(side="left")
+        target = f"Comparing with {root}" if root is not None else "Browse without a phone or select a destination to compare."
+        ctk.CTkLabel(hero, text=target, text_color=MUTED, wraplength=590, justify="left").pack(
+            anchor="w", padx=20, pady=(0, 14))
+
         def verify_saved(archive):
             password = simpledialog.askstring("Verify backup", "Enter password", show="*")
             if password:
-                self._storage_job("Verify backup", lambda: f"Authenticated {encrypted_backup.verify(archive, password, self._transfer_progress, self._cancel_transfer.is_set)} files")
-        for archive in sorted(self.services.backup_dir.glob("*.adhaenc"), reverse=True):
-            row = ctk.CTkFrame(self._host)
-            row.pack(fill="x", pady=3)
-            ctk.CTkLabel(row, text=f"{archive.name}  •  {archive.stat().st_size / 1048576:.1f} MiB").pack(side="left", padx=8)
-            ctk.CTkButton(row, text="Verify", width=80, command=lambda p=archive: verify_saved(p)).pack(side="right", padx=8)
+                self._storage_job("Verify backup", lambda: "Authenticated %s files" % encrypted_backup.verify(
+                    archive, password, cancelled=self._cancel_transfer.is_set, bytes_progress=self._bytes_progress))
+
+        library = self.services.backup_dir
+        archives = sorted(((p.stat(), p) for p in library.glob("*.adhaenc") if p.is_file()),
+                          key=lambda pair: pair[0].st_mtime, reverse=True)
+        ctk.CTkLabel(self._host, text=f"Local backups   /   {len(archives)}", font=ctk.CTkFont(
+            size=18, weight="bold")).pack(anchor="w", pady=6)
+        def render_library(offset=0):
+            for widget in shelf.winfo_children():
+                widget.destroy()
+            if not archives:
+                ctk.CTkLabel(shelf, text="No encrypted backups in this folder yet.", text_color=MUTED).pack(anchor="w")
+            for stat, archive in archives[offset:offset+5]:
+                row = panel(shelf)
+                row.pack(fill="x", pady=3)
+                ctk.CTkButton(row, text="Preview", width=82,
+                              command=lambda p=archive: launch_preview(self, p, destination=root)).pack(side="right", padx=10)
+                ctk.CTkButton(row, text="Verify", width=70, command=lambda p=archive: verify_saved(p)).pack(side="right")
+                date = datetime.fromtimestamp(stat.st_mtime).strftime("%d %b %Y  %H:%M")
+                ctk.CTkLabel(row, text=f"{archive.name}\n{date}   /   {capacity(stat.st_size)}", wraplength=350,
+                             justify="left").pack(side="left", padx=14, pady=9)
+            if len(archives) > 5:
+                if offset:
+                    ctk.CTkButton(shelf, text="Newer", command=lambda: render_library(offset-5)).pack(anchor="w")
+                if offset+5 < len(archives):
+                    ctk.CTkButton(shelf, text="Older", command=lambda: render_library(offset+5)).pack(anchor="e")
+        shelf = ctk.CTkFrame(self._host, fg_color="transparent")
+        shelf.pack(fill="x")
+        render_library()
         def open_library():
             import webbrowser
             webbrowser.open(self.services.backup_dir.resolve().as_uri())
         ctk.CTkButton(self._host, text="Open backup folder", command=open_library).pack(anchor="w", pady=4)
-        root = self._storage_root
+        ctk.CTkLabel(self._host, text="Backups cover shared files only. Apps, private data and system partitions are excluded.",
+                     wraplength=610, justify="left", text_color=MUTED).pack(anchor="w", pady=8)
         if root is None:
             return
-        ctk.CTkLabel(self._host, text=str(root), wraplength=760).pack(anchor="w")
+        ctk.CTkLabel(self._host, text="Select folders for encrypted backup or restore",
+                     font=ctk.CTkFont(size=17, weight="bold")).pack(anchor="w", pady=10)
         def create():
             parent = filedialog.askdirectory(title="Backup destination", initialdir=str(self.services.backup_dir))
             if parent:
@@ -452,27 +523,17 @@ class AuditorWindow(ctk.CTk):
             if not folders:
                 messagebox.showerror("Backup", "Select at least one category.")
                 return
-            self._storage_job("Encrypted backup", lambda: f"Encrypted {encrypted_backup.create(root, Path(archive), password, self._transfer_progress, self._cancel_transfer.is_set, folders, self._bytes_progress)} files")
+            self._storage_job("Encrypted backup", lambda: "Encrypted and verified %s files" %
+                              encrypted_backup.create_verified(root, archive, password, folders=folders,
+                                  cancelled=self._cancel_transfer.is_set, bytes_progress=self._bytes_progress,
+                                  phase=self._job_phase))
         def encrypted_restore():
-            archive = filedialog.askopenfilename(title="Open encrypted backup", initialdir=str(self.services.backup_dir), filetypes=[("ADHA encrypted backup", "*.adhaenc")])
-            if not archive:
-                return
-            password = simpledialog.askstring("Decrypt backup", "Enter backup password", show="*")
-            if password and messagebox.askyesno("Restore", f"Restore to {root}? Existing files will be skipped. The archive is authenticated before files are written."):
-                folders = selected()
-                self._storage_job("Encrypted restore", lambda: "Copied %s files; skipped %s existing files" % encrypted_backup.restore(Path(archive), root, password, self._transfer_progress, self._cancel_transfer.is_set, folders, self._bytes_progress))
-        def encrypted_verify():
-            archive = filedialog.askopenfilename(title="Verify encrypted backup", filetypes=[("ADHA encrypted backup", "*.adhaenc")])
-            if archive:
-                password = simpledialog.askstring("Verify backup", "Enter backup password", show="*")
-                if password:
-                    self._storage_job("Verify backup", lambda: f"Authenticated {encrypted_backup.verify(Path(archive), password, self._transfer_progress, self._cancel_transfer.is_set)} files")
-        ctk.CTkButton(self._host, text="Verify encrypted backup", command=encrypted_verify, height=42).pack(anchor="w", pady=8)
+            launch_preview(self, folders=selected(), destination=root)
         ctk.CTkLabel(self._host, text="Encrypted backups • AES-256-GCM • Password required", font=ctk.CTkFont(size=18, weight="bold")).pack(anchor="w", pady=(16,4))
         ctk.CTkButton(self._host, text="Create encrypted backup", command=encrypted_create, height=42).pack(anchor="w", pady=8)
-        ctk.CTkButton(self._host, text="Restore encrypted backup", command=encrypted_restore, height=42).pack(anchor="w", pady=8)
+        ctk.CTkButton(self._host, text="Preview selected folders…", command=encrypted_restore, height=42).pack(anchor="w", pady=8)
         ctk.CTkButton(self._host, text="Create unencrypted backup", command=create, height=42).pack(anchor="w", pady=8)
-        ctk.CTkButton(self._host, text="Restore backup", command=recover, height=42).pack(anchor="w", pady=8)
+        ctk.CTkButton(self._host, text="Restore unencrypted backup", command=recover, height=42).pack(anchor="w", pady=8)
 
     def _audit(self) -> None:
         for driver in self.station.drivers:

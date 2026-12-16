@@ -9,7 +9,7 @@ using Microsoft.Win32;
 using System.Threading.Tasks;
 using System.Reflection;
 [assembly: AssemblyTitle("ADHA Pro Setup")]
-[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.6.5.0")]
 class Setup : Form {
  const string title = "ADHA Pro 1.6";
  static string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","ADHA Pro");
@@ -107,7 +107,7 @@ class Setup : Form {
    else File.Move(temp,linkPath);
    changed=true;
    using(var k=Registry.CurrentUser.CreateSubKey(key)){
-    k.SetValue("DisplayName",title); k.SetValue("DisplayVersion","1.6.0");
+    k.SetValue("DisplayName",title); k.SetValue("DisplayVersion","1.6.5");
     k.SetValue("UninstallString",Q(setup)+" /uninstall");
     k.SetValue("InstallLocation",dir);
    }
@@ -163,7 +163,7 @@ class Setup : Form {
    Extract(dir);
    log=Path.Combine(dir,"test.log");
    Run(Path.Combine(dir,@"runtime\python.exe"),"-E -s -X utf8 -m adha_pro --version",dir);
-   if(!File.ReadAllText(log).Contains("ADHA Pro 1.6.0"))return 3;
+   if(!File.ReadAllText(log).Contains("ADHA Pro 1.6.5"))return 3;
    File.WriteAllText(link,"previous");
    using(var k=Registry.CurrentUser.CreateSubKey(key))k.SetValue("InstallLocation","previous");
    try{Activate(dir,key,link,delegate{throw new InvalidOperationException("rollback test");});return 4;}

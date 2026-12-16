@@ -2,7 +2,7 @@ name: Build and verify ADHA Pro
 
 on:
   push:
-    branches: [main, release/v1.6.0]
+    branches: [main, release/v1.6.5]
   pull_request:
     paths:
       - "windows-app/**"
@@ -33,13 +33,13 @@ jobs:
 
       - name: Verify package metadata
         run: |
-          dpkg-deb --info public/adha-pro_1.6.0_amd64.deb
-          test "$(dpkg-deb -f public/adha-pro_1.6.0_amd64.deb Version)" = 1.6.0
+          dpkg-deb --info public/adha-pro_1.6.5_amd64.deb
+          test "$(dpkg-deb -f public/adha-pro_1.6.5_amd64.deb Version)" = 1.6.5
 
       - name: Verify installed launcher and GUI runtime
         run: |
           set -eux
-          pkg=public/adha-pro_1.6.0_amd64.deb
+          pkg=public/adha-pro_1.6.5_amd64.deb
           test "$(dpkg-deb -f "$pkg" Package)" = "adha-pro"
           test "$(dpkg-deb -f "$pkg" Architecture)" = "amd64"
           mkdir -p "$RUNNER_TEMP/adha-unpack"
@@ -60,7 +60,7 @@ jobs:
 
       - name: Install package and test desktop startup
         run: |
-          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.6.0_amd64.deb
+          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.6.5_amd64.deb
           root=/usr/lib/adha-pro
           export PYTHONPATH="$root"
           export LD_LIBRARY_PATH="$root/python/lib"
@@ -69,39 +69,40 @@ jobs:
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_linux_usb.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_storage.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_encrypted_backup.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_recovery.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_support.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_transfer.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_resume.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_jobs.py
-          test "$(adha-pro --version)" = "ADHA Pro 1.6.0"
+          test "$(adha-pro --version)" = "ADHA Pro 1.6.5"
           adha-pro --support "$RUNNER_TEMP/adha-support.zip"
           xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); Path(d.name,"onboarding-seen").touch(); w=AuditorWindow(Services(Path(d.name))); [w.show(p) for p in ("Devices","Files","Transfers","Backup & restore","ADB","Fastboot","Activity","Support & diagnostics","Settings","Dashboard")]; w.after(250, w.destroy); w.mainloop()'
           adha-pro --diagnostics > "$RUNNER_TEMP/adha-diagnostics.json"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["station"]["env"]["os_name"].startswith("Linux")' "$RUNNER_TEMP/adha-diagnostics.json"
           unzip -t "$RUNNER_TEMP/adha-support.zip"
-          (cd public && sha256sum adha-pro_1.6.0_amd64.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd public && sha256sum adha-pro_1.6.5_amd64.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
           adb version
           fastboot --version
 
       - name: Verify upgrade from previous package
         run: |
           set -eux
-          curl -fL --retry 3 -o "$RUNNER_TEMP/adha-pro_1.4.4_amd64.deb" https://github.com/kyliewalker90/ADHA/releases/download/v1.4.4/adha-pro_1.4.4_amd64.deb
-          echo "d4c7701b8199af67e34d0dbf2db65dbf7f1e4c8d96c220d7c8091dc9632bce4b  $RUNNER_TEMP/adha-pro_1.4.4_amd64.deb" | sha256sum -c -
-          sudo apt-get install -y --allow-downgrades "$RUNNER_TEMP/adha-pro_1.4.4_amd64.deb"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/adha-pro_1.6.0_amd64.deb" https://github.com/kyliewalker90/ADHA/releases/download/v1.6.0/adha-pro_1.6.0_amd64.deb
+          echo "8cf87d9848f5fe78addb81c8851bb451ff804a8fb15744d7d2cca263784e889d  $RUNNER_TEMP/adha-pro_1.6.0_amd64.deb" | sha256sum -c -
+          sudo apt-get install -y --allow-downgrades "$RUNNER_TEMP/adha-pro_1.6.0_amd64.deb"
           mkdir -p "$HOME/.adha/backups"
           printf "preserve me" > "$HOME/.adha/backups/upgrade-test.txt"
-          sudo apt-get install -y ./public/adha-pro_1.6.0_amd64.deb
+          sudo apt-get install -y ./public/adha-pro_1.6.5_amd64.deb
           test "$(cat "$HOME/.adha/backups/upgrade-test.txt")" = "preserve me"
           adha-pro --diagnostics > /dev/null
 
       - name: Verify reinstall and removal
         run: |
-          sudo apt-get install -y --reinstall ./public/adha-pro_1.6.0_amd64.deb
+          sudo apt-get install -y --reinstall ./public/adha-pro_1.6.5_amd64.deb
           adha-pro --diagnostics > /dev/null
           sudo apt-get remove -y adha-pro
           test ! -e /usr/bin/adha-pro
-          sudo apt-get install -y ./public/adha-pro_1.6.0_amd64.deb
+          sudo apt-get install -y ./public/adha-pro_1.6.5_amd64.deb
           adha-pro --diagnostics > /dev/null
 
       - name: Upload Debian installer
@@ -109,7 +110,7 @@ jobs:
         with:
           name: adha-pro-deb-amd64
           path: |
-            public/adha-pro_1.6.0_amd64.deb
+            public/adha-pro_1.6.5_amd64.deb
             public/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
@@ -143,8 +144,8 @@ jobs:
       - name: Build Setup and exercise rollback
         run: |
           ./build-setup.ps1
-          Rename-Item outputs/ADHAPro-Setup.exe ADHAPro-Setup-1.6.0.exe
-          Compress-Archive outputs/ADHAPro-Setup-1.6.0.exe outputs/ADHAPro-Windows-1.6.0.zip
+          Rename-Item outputs/ADHAPro-Setup.exe ADHAPro-Setup-1.6.5.exe
+          Compress-Archive outputs/ADHAPro-Setup-1.6.5.exe outputs/ADHAPro-Windows-1.6.5.zip
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -152,7 +153,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v1.6.0'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v1.6.5'
     needs: [build-deb, windows]
     runs-on: ubuntu-24.04
     permissions:
@@ -168,14 +169,14 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api repos/$GH_REPO/commits/main --jq .sha)" = "$GITHUB_SHA"
-          unzip -p ADHAPro-Windows-1.6.0.zip ADHAPro-Setup-1.6.0.exe | cmp - ADHAPro-Setup-1.6.0.exe
-          sha256sum ADHAPro-Setup-1.6.0.exe ADHAPro-Windows-1.6.0.zip adha-pro_1.6.0_amd64.deb > SHA256SUMS
+          unzip -p ADHAPro-Windows-1.6.5.zip ADHAPro-Setup-1.6.5.exe | cmp - ADHAPro-Setup-1.6.5.exe
+          sha256sum ADHAPro-Setup-1.6.5.exe ADHAPro-Windows-1.6.5.zip adha-pro_1.6.5_amd64.deb > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat > notes.md <<'NOTES'
           Windows 10/11 x64 users can run the unsigned installer or extract the ZIP. Setup includes a private Python runtime, verifies startup and restores the previous shortcut and uninstall entry on activation failure. It still needs internet access for Google's Android platform tools. Existing 1.4 installations remain available separately.
 
-          Debian and Ubuntu amd64 users can install the package with `sudo apt install ./adha-pro_1.6.0_amd64.deb`.
+          Debian and Ubuntu amd64 users can install the package with `sudo apt install ./adha-pro_1.6.5_amd64.deb`.
 
-          Windows USB diagnostics now release COM objects before closing the query session. MTP support remains experimental. Verify a small restore before relying on backups. Private app data is excluded. Review diagnostic exports before sharing.
+          Restore Preview lets you search encrypted backups, compare files by content and recover selected missing files. ADHA now verifies newly saved encrypted archives automatically. Windows fixes include portable storage discovery and checksum verification when a phone replaces its file handle during a write. MTP support remains experimental. Verify a small restore before relying on backups. Private app data is excluded. Review diagnostic exports before sharing.
           NOTES
-          gh release create v1.6.0 --target "$GITHUB_SHA" --title "ADHA Pro 1.6.0 for Windows and Linux" --notes-file notes.md --latest ADHAPro-Setup-1.6.0.exe ADHAPro-Windows-1.6.0.zip adha-pro_1.6.0_amd64.deb SHA256SUMS
+          gh release create v1.6.5 --target "$GITHUB_SHA" --title "ADHA Pro 1.6.5 for Windows and Linux" --notes-file notes.md --latest ADHAPro-Setup-1.6.5.exe ADHAPro-Windows-1.6.5.zip adha-pro_1.6.5_amd64.deb SHA256SUMS

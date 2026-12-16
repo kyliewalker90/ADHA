@@ -102,15 +102,15 @@ export function SettingsView() {
           Windows uses the setup program. Linux uses the .deb: open it and click Install. It adds ADHA Pro to the app menu and udev rules for MediaTek, Qualcomm, Samsung, and Google phones.
         </p>
         <div className="mt-3 flex flex-wrap gap-2">
-          <a className="btn btn-primary" href="https://github.com/kyliewalker90/ADHA/releases/download/v1.6.0/ADHAPro-Setup-1.6.0.exe">
+          <a className="btn btn-primary" href="https://github.com/kyliewalker90/ADHA/releases/download/v1.6.5/ADHAPro-Setup-1.6.5.exe">
             <Download className="size-4" aria-hidden />
             Download Windows installer
           </a>
-          <a className="btn btn-primary" href="https://github.com/kyliewalker90/ADHA/releases/download/v1.6.0/adha-pro_1.6.0_amd64.deb">
+          <a className="btn btn-primary" href="https://github.com/kyliewalker90/ADHA/releases/download/v1.6.5/adha-pro_1.6.5_amd64.deb">
             <Download className="size-4" aria-hidden />
             Download Linux .deb
           </a>
-          <a className="btn btn-secondary" href="https://github.com/kyliewalker90/ADHA/releases/download/v1.6.0/ADHAPro-Windows-1.6.0.zip">
+          <a className="btn btn-secondary" href="https://github.com/kyliewalker90/ADHA/releases/download/v1.6.5/ADHAPro-Windows-1.6.5.zip">
             <Download className="size-4" aria-hidden />
             Download Windows ZIP
           </a>

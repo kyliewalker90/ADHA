@@ -13,7 +13,7 @@ afterwards. The script does not change execution policy or remove software.
 
 Run NoPython first. To check isolation from an existing interpreter, restore the clean
 snapshot, install the official x64 Python 3.12 for this user, then rerun
-with ExistingPython. The initial app welcome dialog may be dismissed
+with ExistingPython. For Upgrade, start with a disposable 1.6.0 installation. The initial app welcome dialog may be dismissed
 with No. If setup fails, inspect setup.log locally before sharing it.
 
 .EXAMPLE
@@ -25,7 +25,7 @@ with No. If setup fails, inspect setup.log locally before sharing it.
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $Installer,
-    [ValidateSet('NoPython', 'ExistingPython')] [string] $Scenario = 'NoPython',
+    [ValidateSet('NoPython', 'ExistingPython', 'Upgrade')] [string] $Scenario = 'NoPython',
     # A fresh Windows guest can spend over 15 minutes verifying and installing Python.
     [ValidateRange(30, 1800)] [int] $InstallTimeoutSeconds = 1800
 )
@@ -44,8 +44,19 @@ $appHome = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Pro
 $log = Join-Path $appHome 'setup.log'
 $uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ADHAPro16'
 $linkPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'ADHA Pro 1.6.lnk'
-foreach ($path in @($appHome, $uninstall, $linkPath)) {
-    if (Test-Path -LiteralPath $path) { throw "Not a clean ADHA snapshot: $path exists." }
+$previous = $null
+$logOffset = 0
+if ($Scenario -eq 'Upgrade') {
+    $old = Get-ItemProperty -LiteralPath $uninstall
+    if ($old.DisplayVersion -ne '1.6.0' -or !(Test-Path -LiteralPath $linkPath)) {
+        throw 'Upgrade requires an installed copy of ADHA Pro 1.6.0.'
+    }
+    $previous = $old.InstallLocation
+    $logOffset = (Get-Content -LiteralPath $log -Raw).Length
+} else {
+    foreach ($path in @($appHome, $uninstall, $linkPath)) {
+        if (Test-Path -LiteralPath $path) { throw "Not a clean ADHA snapshot: $path exists." }
+    }
 }
 
 $pythonKeys = @(
@@ -130,7 +141,10 @@ public static class SetupButton {
         foreach ($label in $window.FindAll([Windows.Automation.TreeScope]::Descendants, $labels)) {
             if ($label.Current.Name -like 'Setup stopped.*') { throw $label.Current.Name }
         }
-        if ((Test-Path -LiteralPath $uninstall) -and (Test-Path -LiteralPath $linkPath)) { $true }
+        if ((Test-Path -LiteralPath $uninstall) -and (Test-Path -LiteralPath $linkPath)) {
+            $current = Get-ItemProperty -LiteralPath $uninstall
+            if ($current.InstallLocation -and $current.InstallLocation -ine $previous) { $true }
+        }
     }
     # Setup sets its closing guard back to false after completing installation.
     $null = Wait-ForResult 'Setup to close' 15 {
@@ -150,20 +164,20 @@ public static class SetupButton {
             throw "Installation is missing $relative."
         }
     }
-    $setupLog = Get-Content -LiteralPath $log -Raw
+    $setupLog = (Get-Content -LiteralPath $log -Raw).Substring($logOffset)
     if ($setupLog -notmatch 'Extracting ADHA Pro and its private Python runtime' -or
         $setupLog -notmatch 'Creating the Start menu shortcut' -or
         $setupLog -match 'Process launch failed:') {
         throw 'The setup log is missing expected milestones or shows a process-launch failure.'
     }
-    if ($entry.DisplayVersion -ne '1.6.0') { throw 'Unexpected installed version.' }
+    if ($entry.DisplayVersion -ne '1.6.5') { throw 'Unexpected installed version.' }
     $runtime = Join-Path $dir 'runtime\python.exe'
     if (-not $setupLog.Contains("Starting: $runtime -E -s -X utf8 setup_check.py") -or
         $setupLog -match 'Win32 exception occurred releasing IUnknown|Downloading Python|Installing Python for your account') {
         throw 'Setup did not use the private runtime cleanly.'
     }
     $version = & $runtime -E -s -X utf8 -c "import sys; sys.path.insert(0, sys.argv[1]); import adha_pro; print(adha_pro.__version__)" $dir
-    if ($LASTEXITCODE -ne 0 -or $version -ne '1.6.0') { throw 'App version mismatch.' }
+    if ($LASTEXITCODE -ne 0 -or $version -ne '1.6.5') { throw 'App version mismatch.' }
     $after = foreach ($key in $pythonKeys) {
         if (Test-Path -LiteralPath $key) { (Get-Item -LiteralPath $key).GetValue('') }
     }

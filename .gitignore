@@ -3,3 +3,6 @@ node_modules/
 .github_repo
 .env
 .env.*
+/windows-app/Preview data/
+/windows-app/outputs/
+/windows-app/work/
