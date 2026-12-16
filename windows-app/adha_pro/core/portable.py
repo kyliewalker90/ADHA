@@ -6,7 +6,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from winrt.windows.devices.enumeration import DeviceInformation
 from winrt.windows.devices.portable import StorageDevice
-from winrt.windows.storage import CreationCollisionOption as Collision, FileAccessMode, StorageItemTypes
+from winrt.windows.storage import CreationCollisionOption as Collision, FileAccessMode, StorageItemTypes, StorageDeleteOption
 from winrt.windows.storage.streams import Buffer, InputStreamOptions, DataWriter
 
 _local = threading.local()
@@ -19,7 +19,8 @@ def wait(operation):
     return _local.loop.run_until_complete(finish())
 
 def volumes():
-    devices = wait(DeviceInformation.find_all_async(StorageDevice.get_device_selector()))
+    # The single-argument overload expects a numeric DeviceClass in PyWinRT 4.
+    devices = wait(DeviceInformation.find_all_async(StorageDevice.get_device_selector(), []))
     for info in devices:
         key = hashlib.sha256(info.id.encode()).hexdigest()[:20]
         try:
@@ -31,12 +32,16 @@ def volumes():
 
 def reopen(value):
     for root in volumes():
+        if value == str(root):
+            return root
         if value.startswith(str(root) + '/'):
             return root / value[len(str(root))+1:]
     raise OSError("Reconnect and unlock the original phone, then select File Transfer.")
 
 class Stream:
-    def __init__(self, file, writing):
+    def __init__(self, file, writing, destination=None):
+        self.destination = destination
+        self.written = hashlib.sha256() if writing else None
         self.stream = wait(file.open_async(FileAccessMode.READ_WRITE if writing else FileAccessMode.READ))
         self.writing = writing
         self.closed = False
@@ -56,16 +61,31 @@ class Stream:
         writer.write_bytes(data)
         if wait(self.stream.write_async(writer.detach_buffer())) != len(data):
             raise IOError("Incomplete phone write")
+        self.written.update(data)
         return len(data)
 
     def close(self):
-        if not self.closed:
-            self.closed = True
+        if self.closed:
+            return
+        self.closed = True
+        try:
+            if not self.writing:
+                return
             try:
-                if self.writing and not wait(self.stream.flush_async()):
+                if not wait(self.stream.flush_async()):
                     raise IOError("Phone did not confirm write")
-            finally:
-                self.stream.close()
+            except OSError as exc:
+                # Samsung MTP can replace the temporary object on commit. A
+                # stale handle alone cannot tell us whether the write worked.
+                if getattr(exc, "winerror", None) != -2147023728 or self.destination is None:
+                    raise
+            else:
+                return
+        finally:
+            self.stream.close()
+        from .storage import digest
+        if digest(self.destination) != self.written.hexdigest():
+            raise IOError("Phone write could not be verified after reconnecting to the file")
 
     def __enter__(self):
         return self
@@ -142,7 +162,15 @@ class Portable:
         return False
 
     def stat(self):
-        return SimpleNamespace(st_size=wait(self.item().get_basic_properties_async()).size)
+        try:
+            size = wait(self.item().get_basic_properties_async()).size
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != -2147467259:
+                raise
+            # Some WPD providers expose the size only on the read stream.
+            with self.open("rb") as source:
+                size = source.stream.size
+        return SimpleNamespace(st_size=size)
 
     def iterdir(self):
         for item in wait(self.directory().get_items_async()):
@@ -166,12 +194,12 @@ class Portable:
             raise FileExistsError(self.name)
         self.created = wait(parent.create_file_async(self.name, Collision.FAIL_IF_EXISTS))
         try:
-            return Stream(self.created,True)
+            return Stream(self.created, True, self)
         except Exception:
             self.unlink()
             raise
 
     def unlink(self, **kwargs):
         if self.created is not None:
-            wait(self.created.delete_async())
+            wait(self.created.delete_async(StorageDeleteOption.PERMANENT_DELETE))
             self.created = None

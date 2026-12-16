@@ -45,8 +45,19 @@ def create(source, archive, password, progress=lambda msg: None, cancelled=lambd
         raise ValueError("Backup must be outside source storage")
     header = MAGIC + os.urandom(16)
     key = key_for(password, header[8:])
-    files = [p for name in FOLDERS if name in folders and (source/name).is_dir() and not (source/name).is_symlink() for p in sorted((source/name).rglob("*")) if p.is_file() and not p.is_symlink()]
-    total = sum(p.stat().st_size for p in files)
+    files = []
+    total = 0
+    for name in FOLDERS:
+        folder = source / name
+        if name not in folders or folder.is_symlink() or not folder.is_dir():
+            continue
+        for path in folder.rglob("*"):
+            if cancelled():
+                raise InterruptedError("Backup cancelled")
+            if path.is_file() and not path.is_symlink():
+                size = path.stat().st_size
+                files.append((path, size))
+                total += size
     transferred = 0
     count = index = 0
     created = False
@@ -54,38 +65,29 @@ def create(source, archive, password, progress=lambda msg: None, cancelled=lambd
         with archive.open("xb") as out:
             created = True
             out.write(header)
-            for name in FOLDERS:
-                if name not in folders:
-                    continue
-                folder = source / name
-                if not folder.is_dir() or folder.is_symlink():
-                    continue
-                for path in sorted(folder.rglob("*")):
-                    if path.is_symlink() or not path.is_file():
-                        continue
-                    if cancelled():
-                        raise InterruptedError("Backup cancelled")
-                    progress(str(path.relative_to(source)))
-                    size = path.stat().st_size
-                    meta = json.dumps({"path":path.relative_to(source).as_posix(),"size":size}).encode()
-                    write_record(out,key,header,index,b"M"+meta)
-                    index += 1
-                    with path.open("rb") as inp:
-                        remaining = size
-                        while remaining:
-                            if cancelled():
-                                raise InterruptedError("Backup cancelled")
-                            block = inp.read(min(CHUNK,remaining))
-                            if not block:
-                                raise IOError("Source changed during backup")
-                            write_record(out,key,header,index,b"D"+block)
-                            index += 1
-                            remaining -= len(block)
-                            transferred += len(block)
-                            bytes_progress(transferred,total)
-                        if inp.read(1):
+            for path, size in files:
+                if cancelled():
+                    raise InterruptedError("Backup cancelled")
+                progress(str(path.relative_to(source)))
+                meta = json.dumps({"path":path.relative_to(source).as_posix(),"size":size}).encode()
+                write_record(out,key,header,index,b"M"+meta)
+                index += 1
+                with path.open("rb") as inp:
+                    remaining = size
+                    while remaining:
+                        if cancelled():
+                            raise InterruptedError("Backup cancelled")
+                        block = inp.read(min(CHUNK,remaining))
+                        if not block:
                             raise IOError("Source changed during backup")
-                    count += 1
+                        write_record(out,key,header,index,b"D"+block)
+                        index += 1
+                        remaining -= len(block)
+                        transferred += len(block)
+                        bytes_progress(transferred,total)
+                    if inp.read(1):
+                        raise IOError("Source changed during backup")
+                count += 1
             if not count:
                 raise ValueError("No shared files found")
             write_record(out,key,header,index,b"E")
@@ -95,7 +97,16 @@ def create(source, archive, password, progress=lambda msg: None, cancelled=lambd
             archive.unlink(missing_ok=True)
         raise
 
-def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS, bytes_progress=lambda done,total: None, total=0):
+def linked_path(root, rel):
+    current = root
+    for part in rel.parts:
+        current = current / part
+        if current.is_symlink() or getattr(current, "is_junction", lambda: False)():
+            return True
+    return False
+
+
+def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS, bytes_progress=lambda done,total: None, total=0, *, inspect_file=None, selected=None):
     index = copied = skipped = count = 0
     seen = set()
     while True:
@@ -119,13 +130,14 @@ def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=la
         if type(remaining) is not int or remaining < 0:
             raise ValueError("Invalid file size")
         progress(str(rel))
-        dst = target / rel if target is not None and rel.parts[0] in folders else None
+        include = rel.parts[0] in folders and (selected is None or rel in selected)
+        dst = target / rel if target is not None and include else None
         out = None
         created = False
         expected = hashlib.sha256()
         try:
             if dst is not None:
-                if not dst.resolve().is_relative_to(target.resolve()):
+                if linked_path(target, rel) or not dst.resolve().is_relative_to(target.resolve()):
                     raise ValueError("Unsafe destination path")
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 try:
@@ -142,21 +154,35 @@ def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=la
                     raise ValueError("Invalid data record")
                 if out is not None:
                     out.write(block[1:])
+                if out is not None or inspect_file is not None:
                     expected.update(block[1:])
                 remaining -= len(block)-1
                 bytes_progress(inp.tell(),total)
             if out is not None:
-                out.close()
-                out = None
+                finished, out = out, None
+                finished.close()
                 if digest(dst) != expected.hexdigest():
                     raise IOError("Restored file checksum mismatch")
                 copied += 1
+            if inspect_file is not None and include:
+                inspect_file(rel, meta["size"], expected.hexdigest())
             count += 1
-        except Exception:
+        except Exception as failure:
             if out is not None:
-                out.close()
+                try:
+                    out.close()
+                except Exception:
+                    # A portable device can fail both the write and the close.
+                    # Still attempt cleanup, and keep the original failure.
+                    pass
             if created:
-                dst.unlink(missing_ok=True)
+                try:
+                    dst.unlink(missing_ok=True)
+                except (OSError, ValueError):
+                    raise OSError(
+                        "Restore stopped and an incomplete file may remain. "
+                        "Check the destination before retrying."
+                    ) from failure
             raise
 
 def _open_header(inp, password):
@@ -165,12 +191,29 @@ def _open_header(inp, password):
         raise ValueError("Not an ADHA encrypted backup")
     return header, key_for(password, header[8:])
 
-def verify(archive, password, progress=lambda msg: None, cancelled=lambda: False):
+def verify(archive, password, progress=lambda msg: None, cancelled=lambda: False, bytes_progress=lambda done,total: None):
     with Path(archive).open("rb") as inp:
         header, key = _open_header(inp, password)
-        return _walk(inp,key,header,progress=progress,cancelled=cancelled)[2]
+        return _walk(inp, key, header, progress=progress, cancelled=cancelled,
+                     bytes_progress=bytes_progress, total=os.fstat(inp.fileno()).st_size)[2]
 
-def restore(archive, target, password, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS, bytes_progress=lambda done,total: None):
+def create_verified(source, archive, password, *, folders=FOLDERS, cancelled=lambda: False,
+                    bytes_progress=lambda done, total: None, phase=lambda text: None):
+    count = create(source, archive, password, folders=folders,
+                   cancelled=cancelled, bytes_progress=bytes_progress)
+    phase("Checking the saved backup")
+    try:
+        saved = verify(archive, password, cancelled=cancelled, bytes_progress=bytes_progress)
+        if saved != count:
+            raise ValueError("Backup file count changed")
+    except InterruptedError as exc:
+        raise InterruptedError("Backup saved. Verification cancelled. Verify before use.") from exc
+    except Exception as exc:
+        raise ValueError("Saved backup failed verification. Keep your originals and retry.") from exc
+    return count
+
+
+def restore(archive, target, password, progress=lambda msg: None, cancelled=lambda: False, folders=FOLDERS, bytes_progress=lambda done,total: None, *, selected=None):
     target = storage_path(target)
     if not target.is_dir():
         raise ValueError("Select shared storage")
@@ -178,7 +221,18 @@ def restore(archive, target, password, progress=lambda msg: None, cancelled=lamb
     with Path(archive).open("rb") as inp:
         header, key = _open_header(inp, password)
         size = os.fstat(inp.fileno()).st_size
-        _walk(inp,key,header,progress=lambda p: progress("Verifying: "+p),cancelled=cancelled,bytes_progress=lambda done,total: bytes_progress(done,2*size),total=size)
+        pending = dict(selected) if selected is not None else None
+
+        def check_entry(path, length, checksum):
+            if pending.pop(path, None) != (length, checksum):
+                raise ValueError("Backup contents changed. Preview again.")
+
+        _walk(inp, key, header, progress=lambda p: progress("Verifying: " + p),
+              cancelled=cancelled, bytes_progress=lambda done,total: bytes_progress(done,2*size),
+              total=size, folders=folders, selected=selected,
+              inspect_file=check_entry if pending is not None else None)
+        if pending:
+            raise ValueError("Files missing from backup. Preview again.")
         inp.seek(24)
-        copied, skipped, _ = _walk(inp,key,header,target,progress,cancelled,folders,lambda done,total: bytes_progress(size+done,2*size),size)
+        copied, skipped, _ = _walk(inp,key,header,target,progress,cancelled,folders,lambda done,total: bytes_progress(size+done,2*size),size,selected=selected)
     return copied, skipped

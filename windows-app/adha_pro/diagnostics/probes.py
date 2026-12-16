@@ -247,9 +247,9 @@ def _google_usb_devices(ids, known):
                _usb_parent(d.serial).casefold() == instance.casefold()) for d in known):
             continue
         seen.add(serial.casefold())
-        state = "USB connected Â· File Transfer not detected"
+        state = "USB connected · File Transfer not detected"
         if pid == "4EE7":
-            state = "USB connected Â· ADB interface Â· No File Transfer"
+            state = "USB connected · ADB interface · No File Transfer"
         yield Device("usb", "Google USB device", "", "Google", "", serial,
                      "unknown", vid, pid, "", state)
 
@@ -397,12 +397,12 @@ def classify_drivers(pnputil_text: str, driverquery_text: str) -> list[Driver]:
             Driver(
                 id=driver_id,
                 name=name,
-                version=version if present and not generic else ("â€”" if not present else "inbox"),
-                provider="ADHA Local" if marker else ("Detected" if present else "â€”"),
-                date="â€”",
+                version=version if present and not generic else ("—" if not present else "inbox"),
+                provider="ADHA Local" if marker else ("Detected" if present else "—"),
+                date="—",
                 signature="invalid" if generic else ("signed" if present else "na"),
                 status="conflict" if generic else ("installed" if present else "missing"),
-                inf=marker or "â€”",
+                inf=marker or "—",
                 binding="USB Serial Device (usbser.sys)" if generic else (name if present else "Not present"),
             )
         )
@@ -450,7 +450,7 @@ def _mark_platform_tools(drivers: list[Driver]) -> None:
             driver.signature = "na"
             code, output = run_cmd([found, "version" if binary == "adb" else "--version"])
             driver.status = "installed" if code == 0 else "conflict"
-            driver.version = _version_token(output) if code == 0 else "â€”"
+            driver.version = _version_token(output) if code == 0 else "—"
             driver.binding = found
             driver.inf = "udev"
 
