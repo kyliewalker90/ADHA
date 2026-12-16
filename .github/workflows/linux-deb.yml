@@ -2,7 +2,7 @@ name: Build and verify ADHA Pro
 
 on:
   push:
-    branches: [main, rc/1.8.0, release/v1.8.0]
+    branches: [main, rc/1.8.1, release/v1.8.1]
   pull_request:
     paths:
       - "windows-app/**"
@@ -33,13 +33,13 @@ jobs:
 
       - name: Verify package metadata
         run: |
-          dpkg-deb --info public/adha-pro_1.8.0_amd64.deb
-          test "$(dpkg-deb -f public/adha-pro_1.8.0_amd64.deb Version)" = 1.8.0
+          dpkg-deb --info public/adha-pro_1.8.1_amd64.deb
+          test "$(dpkg-deb -f public/adha-pro_1.8.1_amd64.deb Version)" = 1.8.1
 
       - name: Verify installed launcher and GUI runtime
         run: |
           set -eux
-          pkg=public/adha-pro_1.8.0_amd64.deb
+          pkg=public/adha-pro_1.8.1_amd64.deb
           test "$(dpkg-deb -f "$pkg" Package)" = "adha-pro"
           test "$(dpkg-deb -f "$pkg" Architecture)" = "amd64"
           mkdir -p "$RUNNER_TEMP/adha-unpack"
@@ -60,7 +60,7 @@ jobs:
 
       - name: Install package and test desktop startup
         run: |
-          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.8.0_amd64.deb
+          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.8.1_amd64.deb
           root=/usr/lib/adha-pro
           export PYTHONPATH="$root"
           export LD_LIBRARY_PATH="$root/python/lib"
@@ -85,7 +85,7 @@ jobs:
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_transfer.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_resume.py
           "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_jobs.py
-          test "$(adha-pro --version)" = "ADHA Pro 1.8.0"
+          test "$(adha-pro --version)" = "ADHA Pro 1.8.1"
           adha-pro --support "$RUNNER_TEMP/adha-support.zip"
           xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); Path(d.name,"onboarding-seen").touch(); w=AuditorWindow(Services(Path(d.name))); [w.show(p) for p in ("Developer readiness","Devices","Driver audit","Files","Transfers","Backup & restore","ADB","Fastboot","Activity","Support & diagnostics","Settings","Dashboard")]; w.after(250, w.destroy); w.mainloop()'
           adha-pro --diagnostics > "$RUNNER_TEMP/adha-diagnostics.json"
@@ -93,29 +93,29 @@ jobs:
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert isinstance(d["ready"],bool); assert "serial" not in d and "station" not in d' "$RUNNER_TEMP/adha-doctor.json"
           python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["station"]["env"]["os_name"].startswith("Linux")' "$RUNNER_TEMP/adha-diagnostics.json"
           unzip -t "$RUNNER_TEMP/adha-support.zip"
-          (cd public && sha256sum adha-pro_1.8.0_amd64.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
+          (cd public && sha256sum adha-pro_1.8.1_amd64.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
           adb version
           fastboot --version
 
       - name: Verify upgrade from previous package
         run: |
           set -eux
-          curl -fL --retry 3 -o "$RUNNER_TEMP/adha-pro_1.7.0_amd64.deb" https://github.com/kyliewalker90/ADHA/releases/download/v1.7.0/adha-pro_1.7.0_amd64.deb
-          echo "271abf34b86bda5719f9620abb20bc7794cd9fe7eacce95ab54e94ec22cf710b  $RUNNER_TEMP/adha-pro_1.7.0_amd64.deb" | sha256sum -c -
-          sudo apt-get install -y --allow-downgrades "$RUNNER_TEMP/adha-pro_1.7.0_amd64.deb"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/adha-pro_1.8.0_amd64.deb" https://github.com/kyliewalker90/ADHA/releases/download/v1.8.0/adha-pro_1.8.0_amd64.deb
+          echo "76fc997817f78b0ff7eeeb1fb8ec7d43372ea726cfc32b18628699d2911c8223  $RUNNER_TEMP/adha-pro_1.8.0_amd64.deb" | sha256sum -c -
+          sudo apt-get install -y --allow-downgrades "$RUNNER_TEMP/adha-pro_1.8.0_amd64.deb"
           mkdir -p "$HOME/.adha/backups"
           printf "preserve me" > "$HOME/.adha/backups/upgrade-test.txt"
-          sudo apt-get install -y ./public/adha-pro_1.8.0_amd64.deb
+          sudo apt-get install -y ./public/adha-pro_1.8.1_amd64.deb
           test "$(cat "$HOME/.adha/backups/upgrade-test.txt")" = "preserve me"
           adha-pro --diagnostics > /dev/null
 
       - name: Verify reinstall and removal
         run: |
-          sudo apt-get install -y --reinstall ./public/adha-pro_1.8.0_amd64.deb
+          sudo apt-get install -y --reinstall ./public/adha-pro_1.8.1_amd64.deb
           adha-pro --diagnostics > /dev/null
           sudo apt-get remove -y adha-pro
           test ! -e /usr/bin/adha-pro
-          sudo apt-get install -y ./public/adha-pro_1.8.0_amd64.deb
+          sudo apt-get install -y ./public/adha-pro_1.8.1_amd64.deb
           adha-pro --diagnostics > /dev/null
 
       - name: Upload Debian installer
@@ -123,7 +123,7 @@ jobs:
         with:
           name: adha-pro-deb-amd64
           path: |
-            public/adha-pro_1.8.0_amd64.deb
+            public/adha-pro_1.8.1_amd64.deb
             public/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
@@ -157,8 +157,8 @@ jobs:
       - name: Build Setup and exercise rollback
         run: |
           ./build-setup.ps1
-          Rename-Item outputs/ADHAPro-Setup.exe ADHAPro-Setup-1.8.0.exe
-          Compress-Archive outputs/ADHAPro-Setup-1.8.0.exe outputs/ADHAPro-Windows-1.8.0.zip
+          Rename-Item outputs/ADHAPro-Setup.exe ADHAPro-Setup-1.8.1.exe
+          Compress-Archive outputs/ADHAPro-Setup-1.8.1.exe outputs/ADHAPro-Windows-1.8.1.zip
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -166,7 +166,7 @@ jobs:
           if-no-files-found: error
 
   publish:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v1.8.0'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v1.8.1'
     needs: [build-deb, windows]
     runs-on: ubuntu-24.04
     permissions:
@@ -182,16 +182,18 @@ jobs:
         run: |
           set -euo pipefail
           test "$(gh api repos/$GH_REPO/commits/main --jq .sha)" = "$GITHUB_SHA"
-          unzip -p ADHAPro-Windows-1.8.0.zip ADHAPro-Setup-1.8.0.exe | cmp - ADHAPro-Setup-1.8.0.exe
-          sha256sum ADHAPro-Setup-1.8.0.exe ADHAPro-Windows-1.8.0.zip adha-pro_1.8.0_amd64.deb > SHA256SUMS
+          unzip -p ADHAPro-Windows-1.8.1.zip ADHAPro-Setup-1.8.1.exe | cmp - ADHAPro-Setup-1.8.1.exe
+          sha256sum ADHAPro-Setup-1.8.1.exe ADHAPro-Windows-1.8.1.zip adha-pro_1.8.1_amd64.deb > SHA256SUMS
           sha256sum -c SHA256SUMS
           cat > notes.md <<'NOTES'
           Windows 10/11 x64 users can run the unsigned installer or extract the ZIP. Setup includes a private Python runtime, verifies startup and restores the previous shortcut and uninstall entry on activation failure. It still needs internet access for Google's Android platform tools. Existing 1.4 installations remain available separately.
 
-          Debian and Ubuntu amd64 users can install the package with `sudo apt install ./adha-pro_1.8.0_amd64.deb`.
+          Debian and Ubuntu amd64 users can install the package with `sudo apt install ./adha-pro_1.8.1_amd64.deb`.
+
+          Fixed a Windows Driver Health issue where a renamed Samsung Galaxy in USB File Transfer could show as not detected. The check recognizes the matching Windows MTP interface without counting its modem or composite USB entries. This does not change USB debugging or Fastboot readiness.
 
           ADHA 1.8 focuses on Android driver health and developer readiness. Connection Doctor gives task-specific ADB, Fastboot, and USB file-access evidence; Driver Health Baselines compare local scans without storing device identifiers.
 
           The toolchain panel identifies effective and shadowed ADB/Fastboot copies and checks SDK and JDK layout against optional project requirements. Windows problem-code triage recommends signed drivers. Readiness does not claim a device or firmware is safe to flash. Existing backup and restore features remain available unchanged.
           NOTES
-          gh release create v1.8.0 --target "$GITHUB_SHA" --title "ADHA Pro 1.8.0 for Windows and Linux" --notes-file notes.md --latest ADHAPro-Setup-1.8.0.exe ADHAPro-Windows-1.8.0.zip adha-pro_1.8.0_amd64.deb SHA256SUMS
+          gh release create v1.8.1 --target "$GITHUB_SHA" --title "ADHA Pro 1.8.1 for Windows and Linux" --notes-file notes.md --latest ADHAPro-Setup-1.8.1.exe ADHAPro-Windows-1.8.1.zip adha-pro_1.8.1_amd64.deb SHA256SUMS

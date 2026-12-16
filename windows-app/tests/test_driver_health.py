@@ -8,9 +8,9 @@ from adha_pro.diagnostics import driver_health as health
 
 
 def node(code=0, *, name="Android ADB Interface", pnp="AndroidUsbDeviceClass", present=True,
-         instance=r"USB\VID_18D1&PID_4EE7&MI_01\PRIVATE-SERIAL"):
+         instance=r"USB\VID_18D1&PID_4EE7&MI_01\PRIVATE-SERIAL", service="PRIVATE-SERVICE"):
     return SimpleNamespace(Name=name, DeviceID=instance, PNPClass=pnp, Present=present,
-                           ConfigManagerErrorCode=code, Service="PRIVATE-SERVICE",
+                           ConfigManagerErrorCode=code, Service=service,
                            Status="PRIVATE-STATUS")
 
 
@@ -50,6 +50,39 @@ class DriverHealthTests(unittest.TestCase):
         ])
         self.assertEqual({p.interface for p in result.problems},
                          {"Android file transfer", "Android Fastboot"})
+
+    def test_renamed_samsung_file_transfer_reports_health_and_problems(self):
+        for code, state in ((0, "ok"), (43, "problems"), (None, "unknown")):
+            with self.subTest(code=code):
+                phone = node(code, name="Workshop phone", pnp="Wpd", service="WUDFWpdMtp",
+                             instance=r"usb\vid_04e8&pid_6860&mi_00\PRIVATE-PHONE")
+                client = SimpleNamespace(Win32_PnPEntity=lambda: [phone, phone])
+                result = health.scan_windows(client)
+                self.assertEqual((result.state, result.observed), (state, 1))
+                self.assertEqual(result.unverified, int(code is None))
+                if code == 43:
+                    problem, = result.problems
+                    self.assertEqual((problem.interface, problem.code), ("Android file transfer", 43))
+                else:
+                    self.assertEqual(result.problems, ())
+                report = json.dumps(result.as_dict())
+                for secret in ("Workshop phone", "PRIVATE-PHONE", "04e8", "6860", "WUDFWpdMtp"):
+                    self.assertNotIn(secret.casefold(), report.casefold())
+
+    def test_samsung_fallback_requires_mtp_binding_and_does_not_count_siblings(self):
+        result = health.from_entities([
+            node(43, name="Workshop phone", pnp="WPD", service="WUDFWpdMtp",
+                 instance=r"USB\VID_04E8&PID_6860\GONE", present=False),
+            node(28, name="USB composite device", pnp="USB", service="dg_ssudbus",
+                 instance=r"USB\VID_04E8&PID_6860\COMPOSITE"),
+            node(28, name="Samsung USB modem", pnp="Modem", service="Modem",
+                 instance=r"USB\VID_04E8&PID_6860&MI_01\MODEM"),
+            node(28, name="Portable device", pnp="WPD", service=None,
+                 instance=r"USB\VID_04E8&PID_6860\OTHER-WPD"),
+            node(28, name="MTP Camera", pnp="WPD", service="WUDFWpdMtp",
+                 instance=r"USB\VID_04A9&PID_1234\CAMERA"),
+        ])
+        self.assertEqual((result.state, result.observed, result.problems), ("none_detected", 0, ()))
 
     def test_missing_pnp_class_still_reports_an_explicit_phone_name(self):
         result = health.from_entities([
