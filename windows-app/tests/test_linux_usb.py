@@ -1,3 +1,4 @@
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,7 +9,7 @@ class LinuxUSBTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             for index, (vid, pid) in enumerate([("0e8d", "2000"), ("05c6", "9008"), ("04e8", "1234"), ("ffff", "ffff")]):
-                folder = root / str(index)
+                folder = root / f'1-{index + 1}'
                 folder.mkdir()
                 for name, value in {"idVendor": vid, "idProduct": pid, "busnum": "1", "devnum": str(index+1)}.items():
                     (folder / name).write_text(value)
@@ -34,6 +35,7 @@ class ToolParsingTests(unittest.TestCase):
 
 
 class PixelMTPTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Linux sysfs interface names require a colon in the directory name")
     def test_google_mtp_without_adb(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
