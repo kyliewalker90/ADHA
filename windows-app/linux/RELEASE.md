@@ -1,11 +1,11 @@
-# ADHA Pro 1.1.0 release candidate
+# ADHA Pro 1.6.0
 
 Ubuntu/Debian amd64 desktop utility. Ubuntu 24.04 is the CI target; other distributions are not yet validated.
 
 ## Install
 Download the Debian artifact from the successful pull request workflow, extract it and run:
 ```
-sudo apt install ./adha-pro_1.1.0~rc1_amd64.deb
+sudo apt install ./adha-pro_1.6.0_amd64.deb
 adha-pro
 ```
 Do not run the GUI as root. Reconnect USB after installation.
@@ -20,7 +20,7 @@ Encrypted archives use AES-256-GCM records and scrypt with a random salt. Choose
 - CI package build, installed diagnostics, GUI pages, encryption tests, reinstall and removal.
 - Physical Pixel: MTP without debugging, file upload/download, storage browsing, encrypted backup, verify, restore, wrong password, cancellation and unplug during transfer.
 - Physical second Android vendor and ADB/Fastboot mode transitions.
-- Upgrade from 1.0.2 preserving local backups and logs.
+- Upgrade from 1.4.4 preserving local backups and logs.
 - Confirm non-root operation and desktop mounting on supported environments.
 - Review destructive legacy service tools; do not test on a phone containing irreplaceable data.
 - Independent security review before making strong security assurances.

@@ -19,6 +19,7 @@ mkdir -p "$app/packages" \
 if [ ! -s "$tarball" ]; then
     curl -fL --retry 3 -o "$tarball" "$url"
 fi
+echo "9c494efad4224aa6f6ed2e0083ff26abd2a743c6698451fd99758974b453a617  $tarball" | sha256sum -c -
 tar -xzf "$tarball" -C "$app"
 cp -a "$root/windows-app/adha_pro" "$app/"
 find "$app/adha_pro" -type d -name __pycache__ -exec rm -rf {} +
@@ -74,7 +75,7 @@ PYTHONPATH="$app" PYTHONNOUSERSITE=1 \
     LD_LIBRARY_PATH="$app/python/lib" \
     "$app/python/bin/python3" -c "import tkinter, customtkinter, PIL, psutil, requests; print('imports-ok', tkinter.TkVersion)"
 mkdir -p "$root/public"
-out="$root/public/adha-pro_1.4.4_amd64.deb"
+out="$root/public/adha-pro_1.6.0_amd64.deb"
 dpkg-deb --root-owner-group -Zxz --build "$stage" "$out"
 dpkg-deb -I "$out"
 echo "wrote $out"

@@ -4,11 +4,17 @@ Windows 10 and Windows 11 service-bench toolkit for ADB, Fastboot, MediaTek, Qua
 
 The in-browser preview is a simulated station with the same scoring rules. This folder is the desktop build. It reads the PC it runs on.
 
-## Windows online setup (1.4.4 preview)
+## Windows setup (1.6.0)
 
-Build with Windows PowerShell using `./build-setup.ps1` on x64 Windows 10 or 11. The build creates `outputs/ADHAPro-Setup.exe` and runs an archive extraction test. This unsigned per-user setup downloads revision `33277cbfd6f75352e7f71d0a6ef0338c227ab0c8` from GitHub, uses Python 3.12 (installs the signed x64 runtime when missing), installs dependencies from PyPI into a virtual environment and runs setup_check.py. Update the revision constant in Setup.cs when publishing newer application code. The older installer.cfg targets 1.0 only.
+On Windows 10 or 11 x64, download ADHAPro-Setup-1.6.0.exe from the GitHub release and compare its SHA-256 with SHA256SUMS. The installer is unsigned. Use your normal Windows account. Setup includes a private Python 3.12 runtime and the application dependencies. It needs an internet connection for Google's Android platform tools.
 
-Launch ADHA Pro 1.4 from Start. Logs for installation are in `%LOCALAPPDATA%\Programs\ADHA Pro\setup.log`. Uninstall via Windows Installed apps. Backups, logs, drivers and Python remain.
+Open **ADHA Pro 1.6** from Start. Setup keeps 1.4 separate. Reinstalling 1.6 builds a new private directory and checks startup before switching the shortcut. If activation fails, Setup restores the previous shortcut and uninstall entry. See %LOCALAPPDATA%\Programs\ADHA Pro\setup.log for details. Uninstall through Windows Installed apps. Existing backups, logs, system Python and drivers remain.
+
+### Build and verify
+
+Use a Git checkout with Python 3.12 or newer on PATH and run ./build-setup.ps1 in Windows PowerShell. The build verifies the standalone Python archive and wheel hashes, embeds the tracked application files, tests extraction and injects an activation failure to exercise rollback. The installer is written to outputs\ADHAPro-Setup.exe. Early installer.cfg and NSIS files are legacy builds.
+
+Run test-clean-install.ps1 with the installer on two clean standard-user Windows guests. Test once without system Python and once with registered Python 3.12. Both runs check the installed version, system Python registration, private interpreter, Start shortcut and first launch.
 
 Google USB devices can appear before File Transfer when Windows exposes a USB node. A power-only connection cannot identify the phone. For shared storage, unlock the phone, choose USB File Transfer and select its storage from Files or Backup & restore. Native MTP support is experimental. Test a small folder and restore it to an empty location before relying on backups. Private app data and system partitions are excluded. APK operations require an authorized ADB connection.
 
@@ -36,7 +42,7 @@ Python 3.12 or newer. Launch the window as administrator before installing drive
 - Lists ADB, Fastboot, MediaTek preloader (VID `0E8D`), and Qualcomm QDLoader 9008
 - Scores the station from 0 to 100
 - Explains likely causes when MTKClient cannot see a device
-- Installs Android platform-tools from Google’s official zip and adds that folder to the user PATH
+- Installs Android platform-tools from Googleâ€™s official zip and adds that folder to the user PATH
 - Ships local MediaTek, Qualcomm, and Samsung packages in `packages/`, plus UsbDk 1.0.22 (Apache-2.0). On startup they are copied to `%LOCALAPPDATA%\ADHA\driver-repository`
 - MediaTek and Qualcomm bind to inbox `usbser.sys`. Samsung `VID_04E8` binds to inbox WinUSB. **Build local** or **Install** runs `pnputil` for those INFs
 - UsbDk installs with `msiexec /i UsbDk_1.0.22_x64.msi /qn /norestart`
@@ -81,4 +87,4 @@ adha.spec
 
 ## Updates
 
-Open Settings and choose Check for updates. ADHA checks GitHub releases and, on Windows, the Windows branch version. Use stable tags like v1.4.5 with a Windows .exe or Linux .deb asset. Checks run only on request. The user reviews downloads on GitHub.
+Open Settings and choose Check for updates. ADHA checks GitHub releases and, on Windows, the Windows branch version. Use stable tags like v1.6.0 with a Windows .exe or Linux .deb asset. Checks run only on request. The user reviews downloads on GitHub.

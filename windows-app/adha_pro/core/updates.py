@@ -7,7 +7,7 @@ from urllib.error import HTTPError
 from adha_pro import __version__
 
 REPO = "kyliewalker90/ADHA"
-BRANCH = "windows/portable-storage-1.4"
+BRANCH = "main"
 PROJECT = "https://github.com/" + REPO
 RELEASES = "https://api.github.com/repos/" + REPO + "/releases?per_page=100"
 SOURCE = f"https://raw.githubusercontent.com/{REPO}/refs/heads/{BRANCH}/windows-app/adha_pro/__init__.py"

@@ -11,7 +11,7 @@ windows-app\build-setup.ps1 on a separate Windows machine, then copy
 windows-app\outputs\ADHAPro-Setup.exe. Revert the snapshot
 afterwards. The script does not change execution policy or remove software.
 
-Run NoPython first. To cover the original failure path, restore the clean
+Run NoPython first. To check isolation from an existing interpreter, restore the clean
 snapshot, install the official x64 Python 3.12 for this user, then rerun
 with ExistingPython. The initial app welcome dialog may be dismissed
 with No. If setup fails, inspect setup.log locally before sharing it.
@@ -42,8 +42,8 @@ if ($identity.Groups | Where-Object { $_.Value -eq 'S-1-5-32-544' }) {
 }
 $appHome = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'Programs\ADHA Pro'
 $log = Join-Path $appHome 'setup.log'
-$uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ADHAPro14'
-$linkPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'ADHA Pro 1.4.lnk'
+$uninstall = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\ADHAPro16'
+$linkPath = Join-Path ([Environment]::GetFolderPath('Programs')) 'ADHA Pro 1.6.lnk'
 foreach ($path in @($appHome, $uninstall, $linkPath)) {
     if (Test-Path -LiteralPath $path) { throw "Not a clean ADHA snapshot: $path exists." }
 }
@@ -52,6 +52,9 @@ $pythonKeys = @(
     'HKCU:\Software\Python\PythonCore\3.12\InstallPath',
     'HKLM:\Software\Python\PythonCore\3.12\InstallPath'
 )
+$before = foreach ($key in $pythonKeys) {
+    if (Test-Path -LiteralPath $key) { (Get-Item -LiteralPath $key).GetValue('') }
+}
 $registeredPython = $null
 foreach ($key in $pythonKeys) {
     if (-not (Test-Path -LiteralPath $key)) { continue }
@@ -141,28 +144,33 @@ public static class SetupButton {
     if ((Split-Path -Parent $dir) -ine $appHome -or (Split-Path -Leaf $dir) -notlike 'build-*') {
         throw "Unexpected installation location: $dir"
     }
-    foreach ($relative in @('Setup.exe', 'env\Scripts\python.exe', 'env\Scripts\pythonw.exe',
+    foreach ($relative in @('Setup.exe', 'runtime\python.exe', 'runtime\pythonw.exe',
                             'adha_pro\main.py', 'platform-tools\adb.exe', 'platform-tools\fastboot.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $dir $relative) -PathType Leaf)) {
             throw "Installation is missing $relative."
         }
     }
     $setupLog = Get-Content -LiteralPath $log -Raw
-    if ($setupLog -notmatch 'Preparing a private Python environment' -or
+    if ($setupLog -notmatch 'Extracting ADHA Pro and its private Python runtime' -or
         $setupLog -notmatch 'Creating the Start menu shortcut' -or
         $setupLog -match 'Process launch failed:') {
         throw 'The setup log is missing expected milestones or shows a process-launch failure.'
     }
-    $downloadedPython = $setupLog.Contains('Downloading Python 3.12.10')
-    if ($downloadedPython -ne ($Scenario -eq 'NoPython')) {
-        throw "Setup took the wrong Python path for scenario $Scenario."
+    if ($entry.DisplayVersion -ne '1.6.0') { throw 'Unexpected installed version.' }
+    $runtime = Join-Path $dir 'runtime\python.exe'
+    if (-not $setupLog.Contains("Starting: $runtime -E -s -X utf8 setup_check.py") -or
+        $setupLog -match 'Win32 exception occurred releasing IUnknown|Downloading Python|Installing Python for your account') {
+        throw 'Setup did not use the private runtime cleanly.'
     }
-    if ($registeredPython -and -not $setupLog.Contains("Python executable: $registeredPython")) {
-        throw 'Setup did not use the expected registered Python executable.'
+    $version = & $runtime -E -s -X utf8 -c "import sys; sys.path.insert(0, sys.argv[1]); import adha_pro; print(adha_pro.__version__)" $dir
+    if ($LASTEXITCODE -ne 0 -or $version -ne '1.6.0') { throw 'App version mismatch.' }
+    $after = foreach ($key in $pythonKeys) {
+        if (Test-Path -LiteralPath $key) { (Get-Item -LiteralPath $key).GetValue('') }
     }
+    if (($before -join '|') -cne ($after -join '|')) { throw 'Setup changed system Python registration.' }
     $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($linkPath)
-    if ($shortcut.TargetPath -ine (Join-Path $dir 'env\Scripts\pythonw.exe') -or
-        $shortcut.WorkingDirectory -ine $dir -or $shortcut.Arguments -cne '-X utf8 -m adha_pro') {
+    if ($shortcut.TargetPath -ine (Join-Path $dir 'runtime\pythonw.exe') -or
+        $shortcut.WorkingDirectory -ine $dir -or $shortcut.Arguments -cne '-E -s -X utf8 -m adha_pro') {
         throw 'The Start-menu shortcut does not launch the installed application.'
     }
 
