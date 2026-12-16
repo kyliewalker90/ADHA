@@ -44,10 +44,17 @@ class Setup : Form {
  static void Run(string exe,string args,string dir){
   var psi=new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=dir,RedirectStandardOutput=true,RedirectStandardError=true};
   psi.EnvironmentVariables.Remove("PYTHONPATH");psi.EnvironmentVariables.Remove("PYTHONHOME");
+  File.AppendAllText(log,"\\r\\nStarting: "+exe+" "+args+" | cwd="+dir+"\\r\\n");
+  if(!File.Exists(exe))throw new FileNotFoundException("Required executable was not found",exe);
+  try {
   using(var p=Process.Start(psi)){
    var a=p.StandardOutput.ReadToEndAsync();var b=p.StandardError.ReadToEndAsync();
    p.WaitForExit(); File.AppendAllText(log,a.Result+b.Result);
    if(p.ExitCode!=0)throw new Exception(Path.GetFileName(exe)+" returned "+p.ExitCode+". See setup log.");
+  }
+  } catch(System.ComponentModel.Win32Exception ex) {
+   File.AppendAllText(log,"Process launch failed: "+exe+" | NativeErrorCode="+ex.NativeErrorCode+" | "+ex+"\\r\\n");
+   throw new IOException("Windows blocked launching "+Path.GetFileName(exe)+" (error "+ex.NativeErrorCode+"). Check the setup log for the full path and Windows security policy.",ex);
   }
  }
  static string Python(){
@@ -101,8 +108,14 @@ class Setup : Form {
     Run(path,tool=="adb.exe"?"version":"--version",dir);
    }
    Step("Preparing a private Python environment...");
-   Run(py,"-I -m venv env",dir);
-   var python=Path.Combine(dir,@"env\Scripts\python.exe");
+   if(!File.Exists(py))throw new FileNotFoundException("Python interpreter missing",py);
+   Step("Python executable: "+py);
+   // Python -I ignores Python's venv setup conventions on some installed
+   // distributions; use the standard venv invocation and isolate via environment.
+   Run(py,"-m venv env",dir);
+   var envPython=Path.Combine(dir,@"env\Scripts\python.exe");
+   if(!File.Exists(envPython))throw new FileNotFoundException("Virtual environment could not be created",envPython);
+   var python=envPython;
    Step("Installing Windows USB, interface and encryption libraries...");
    Run(python,"-I -m pip --isolated install --disable-pip-version-check --prefer-binary -r requirements.txt",dir);
    Step("Testing startup, transfers, encrypted backups and support exports...");
