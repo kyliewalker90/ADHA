@@ -62,19 +62,20 @@ class RawTools:
     fastboot_text: str
     pnputil_text: str
     driverquery_text: str
+    driver_inventory_available: bool = False
 
 
 def environment_probe() -> Environment:
-    adb = shutil.which("adb")
-    fastboot = shutil.which("fastboot")
+    adb = platform_tool("adb")
+    fastboot = platform_tool("fastboot")
     java = shutil.which("java")
     py_ok = sys.version_info >= (3, 12)
     java_version = ""
     if java:
         _, java_version = run_cmd(["java", "-version"])
         java_version = java_version.splitlines()[0] if java_version else ""
-    adb_code, adb_text = run_cmd(["adb", "version"]) if adb else (1, "")
-    fb_code, _fb_text = run_cmd(["fastboot", "--version"]) if fastboot else (1, "")
+    adb_code, adb_text = run_cmd([adb, "version"]) if adb else (1, "")
+    fb_code, _fb_text = run_cmd([fastboot, "--version"]) if fastboot else (1, "")
     usbdk = _service_state("UsbDk")
     memory = psutil.virtual_memory().total / (1024**3)
     return Environment(
@@ -85,7 +86,7 @@ def environment_probe() -> Environment:
         java_version=java_version,
         platform_tools_installed=bool(adb and fastboot),
         platform_tools_version=_version_token(adb_text),
-        platform_tools_on_path=bool(adb and fastboot),
+        platform_tools_on_path=bool(shutil.which("adb") and shutil.which("fastboot")),
         adb_responds=adb_code == 0,
         fastboot_responds=fb_code == 0,
         is_admin=is_admin(),
@@ -128,16 +129,33 @@ def platform_tool(name):
     return shutil.which(name)
 
 
-def device_probe() -> list[Device]:
+def _transport_access_denied(text: str) -> bool:
+    # These phrases describe an explicit transport access error rather than
+    # merely an empty device listing. Never retain the tool's raw text.
+    lowered = text.casefold()
+    return any(phrase in lowered for phrase in (
+        "no permissions", "permission denied", "access is denied",
+        "libusb_error_access", "insufficient permissions",
+    ))
+
+
+def device_probe(*, connection_checks: dict[str, str] | None = None) -> list[Device]:
     devices: list[Device] = []
-    if adb := platform_tool("adb"):
-        _code, text = run_cmd([adb, "devices", "-l"])
-        if _code == 0:
-            devices.extend(_parse_adb(text))
-    if fastboot := platform_tool("fastboot"):
-        _code, text = run_cmd([fastboot, "devices"])
-        if _code == 0:
-            devices.extend(_parse_fastboot(text))
+    for tool, arguments, parser in (
+        ("adb", ["devices", "-l"], _parse_adb),
+        ("fastboot", ["devices"], _parse_fastboot),
+    ):
+        path = platform_tool(tool)
+        if not path:
+            if connection_checks is not None:
+                connection_checks[tool] = "missing"
+            continue
+        code, text = run_cmd([path, *arguments])
+        denied = _transport_access_denied(text)
+        if code == 0:
+            devices.extend(parser(text))
+        if connection_checks is not None:
+            connection_checks[tool] = "access_denied" if denied else "ok" if code == 0 else "failed"
     if sys.platform.startswith("linux"):
         devices.extend(_linux_usb_devices())
     elif os.name == "nt":
@@ -174,7 +192,7 @@ def _parse_fastboot(text: str) -> list[Device]:
     found: list[Device] = []
     for line in text.splitlines():
         parts = line.split()
-        if len(parts) >= 2 and parts[1] == "fastboot":
+        if len(parts) >= 2 and parts[1] == "fastboot" and parts[0].strip("?"):
             found.append(Device("fastboot", "Fastboot device", "", "", "", parts[0], "unknown", "", "", "", "fastboot"))
     return found
 
@@ -346,6 +364,7 @@ def collect_raw() -> RawTools:
         fastboot_text="",
         pnputil_text=adb_text,
         driverquery_text=dq_text,
+        driver_inventory_available=os.name == "nt" and _adb_code == 0,
     )
 
 
@@ -420,12 +439,16 @@ def scan_station() -> tuple[Station, str]:
     if sys.platform.startswith("linux"):
         drivers = [d for d in drivers if d.id in {"adb", "fastboot"}]
     _mark_platform_tools(drivers)
+    connection_checks: dict[str, str] = {}
+    if os.name == "nt":
+        connection_checks["drivers"] = "ok" if raw.driver_inventory_available else "unknown"
     station = Station(
         drivers=drivers,
         extra_adb=extra,
         unsigned_extras=[],
-        devices=device_probe(),
+        devices=device_probe(connection_checks=connection_checks),
         env=environment_probe(),
+        connection_checks=connection_checks,
     )
     return station, note
 

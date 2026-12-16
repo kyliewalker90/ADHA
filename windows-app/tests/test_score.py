@@ -14,10 +14,17 @@ def driver(driver_id: str, name: str, status: str = "installed", signature: str 
 
 class ScoreTests(unittest.TestCase):
     def test_labels(self) -> None:
-        self.assertEqual(readiness_label(95), "Flash Ready")
+        self.assertEqual(readiness_label(95), "Few host issues detected")
         self.assertEqual(readiness_label(75), "Minor Issues")
         self.assertEqual(readiness_label(50), "Driver Problems")
         self.assertEqual(readiness_label(25), "Serious Conflicts")
+
+    def test_standard_user_and_optional_java_do_not_lower_host_score(self) -> None:
+        env = Environment(os_name="Windows", python_installed=True, python_on_path=True,
+                          platform_tools_installed=True, platform_tools_on_path=True, libusb_ok=True)
+        result = evaluate(Station(env=env))
+        self.assertEqual(result.score, 100)
+        self.assertNotIn("Flash", result.label)
 
     def test_generic_preloader_warning(self) -> None:
         station = Station(

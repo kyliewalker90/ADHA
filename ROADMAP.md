@@ -28,48 +28,22 @@ Four planned releases follow 1.6.0. The first, 1.6.5, introduces Restore Preview
 
 **Acceptance test.** Disconnect halfway through a multi-file copy, restart the app, connect a different phone, then reconnect the original. Only the original can resume. Compare all completed hashes with the originals.
 
-## 1.8.0 • Make backups easier to keep
+## 1.8.0 · Driver health and developer readiness
 
-**New feature — Incremental snapshots.** Save changed files and reuse verified, encrypted content from the same backup set. Let a user export any snapshot as a standalone archive.
+ADHA's primary job is to diagnose Android drivers, USB access, and the desktop toolchain. Maintain the existing backup features as supporting tools rather than making them the release focus.
 
-1. Add a local backup schedule with a reminder when the phone is absent.
-2. Show changes by folder before each backup and distinguish renamed files from duplicates.
-3. Explain how much space a retention change would reclaim before applying it.
-4. Check snapshot dependencies and prevent deletion of content required by retained versions.
-5. Let users rehearse a retained snapshot and its standalone export with the 1.7 verification flow.
+**New features:** Connection Doctor (read-only workflow checks for ADB, Fastboot, and file access) and local Driver Health Baselines (identifier-free before/after comparisons).
 
-**Acceptance test.** Add, edit, rename and delete files over three snapshots. Recover every retained version after pruning. Restore an exported archive on another machine without the original catalog. Keep 1.6 archives readable.
+1. Show which ADB and Fastboot installations ADHA and the shell select and flag PATH shadows.
+2. Inspect Android SDK and JDK layout and compare it with optional project requirements.
+3. Map Windows Device Manager problem codes to interface-specific signed-driver guidance.
+4. Separate driver signing, authorization, USB permissions, and connection problems. Never recommend disabling signing to install a driver.
+5. Mark unavailable, failed, and stale scans separately. The host-health score does not establish firmware or flashing safety.
 
-## 1.9.0 • Prepare the new workspace
+**Acceptance test:** Check a clean workstation, a shadowed SDK, and deliberately unauthorized/offline ADB fixtures. Record a baseline, change a driver or tool version, and compare. Validate Windows problem codes against Device Manager and use several Android vendors for physical USB checks.
 
-**New feature — Device handoff.** Create a guided migration plan from a verified backup to another phone, with a comparison before copying and a verified receipt afterwards.
+## 1.9 · Driver repair verification (proposed)
+Keep driver changes explicit and user-approved. Guide users to signed official packages, then rescan and compare observed bindings and problem codes. Improve first-run diagnostics, keyboard access, and support report review.
 
-1. Separate device detection, file access and recovery readiness on the dashboard.
-2. Remember per-device folder choices locally, with a way to forget them.
-3. Keep active work visible in the same position across all pages.
-4. Offer keyboard navigation, visible focus and readable high-contrast states at different display scales.
-5. Preview the new navigation alongside the current layout. Preserve familiar routes, settings and jobs when switching.
-
-**Acceptance test.** Move a shared-file collection between two vendors without replacing destination files. Complete the workflow with keyboard controls, switch layouts during a copy, and verify that the queue survives.
-
-## 2.0 • Rescue Timeline
-
-**The moment to build toward.** Someone comes home from a trip and discovers a folder of missing photos. They remember the weekend, not the backup name. They choose the weekend in ADHA, see which files disappeared or changed, inspect earlier versions and restore just those photos to a safe folder. If their phone is gone, they can still search the backups on their computer.
-
-The timeline combines authenticated snapshots with an optional live comparison. Show the last *observed* version and the first snapshot where a file was missing. Never infer an exact deletion time from gaps. Match identical content across renames, preserve conflicting versions and show where each recovery came from. Use explicit unlock, local processing, opt-in encrypted indexing and a visible lock action. Do not store passwords or silently send filenames to a service.
-
-### UI direction
-
-- **Home** answers “What can I recover today?” with a device picker, last verified backup and the next useful action.
-- **Files** combines browsing, search, transfer planning and destination comparison.
-- **Timeline** places a date rail beside a searchable file list and version inspector. The selected recovery set and space estimate remain visible.
-- **Activity** keeps interrupted work, verification receipts and diagnostic events together.
-- **Tools** keeps driver utilities and advanced maintenance separate from everyday file recovery.
-
-Use the same state labels and controls on every screen. Pair color with text, keep long operations outside the current page, and separate storage operations from presentation. The first reusable building blocks are the authenticated preview model, recovery filters, comparison rows and persistent job controls in 1.6.5.
-
-**2.0 demonstration.** With the phone disconnected and three backups unlocked, recover one deleted photo and one earlier document version to an empty folder. Show the matching checksums and confirm every unrelated file is unchanged. Explain clearly when no backup contains the requested file.
-
-## Release checks
-
-For each milestone, test Windows 10/11 x64 and Debian/Ubuntu amd64 builds, upgrades from the previous release, first launch, cancellation, recovery and compatibility with older archives. Validate storage changes on real Android devices using disposable data. Publish only after release review. A successful desktop demo alone cannot establish phone compatibility.
+## 2.0 · Android developer workbench (proposed)
+Bring host, toolchain, device transport, and driver evidence together. Offer workflow-specific checklists with clear evidence, local history, and privacy-safe support sharing. Keep file transfer and recovery available without making them the primary workflow.

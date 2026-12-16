@@ -77,7 +77,26 @@ def main() -> int:
         print(f"ADHA Pro {__version__}")
         return 0
     if sys.argv[1:] == ["--help"]:
-        print("ADHA Pro: --version | --diagnostics | --watch | --support PATH | --help")
+        print("ADHA Pro: --version | --doctor adb|fastboot|files | --diagnostics | --watch | --support PATH | --help")
+        return 0
+    if len(sys.argv) >= 2 and sys.argv[1] == "--doctor":
+        import json
+        from dataclasses import asdict
+
+        choices = {"adb", "fastboot", "files"}
+        if len(sys.argv) != 3 or sys.argv[2] not in choices:
+            print("Usage: adha-pro --doctor adb|fastboot|files", file=sys.stderr)
+            return 2
+        from adha_pro.diagnostics.connection_doctor import diagnose
+        from adha_pro.diagnostics.probes import scan_station
+
+        try:
+            station, _ = scan_station()
+            finding = diagnose(station, workflow=sys.argv[2])
+        except (OSError, ValueError, RuntimeError):
+            print(json.dumps({"state": "unknown", "ready": False, "title": "Scan could not complete."}))
+            return 1
+        print(json.dumps(asdict(finding), indent=2))
         return 0
     import logging
     from logging.handlers import RotatingFileHandler

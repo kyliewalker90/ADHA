@@ -14,6 +14,7 @@ from adha_pro.core.models import Station
 from adha_pro.core.score import evaluate
 from adha_pro.database.store import LogStore
 from adha_pro.diagnostics.probes import run_cmd, scan_station
+from adha_pro.diagnostics.freshness import ScanEvidence
 from adha_pro.installers.packages import (
     DRIVER_PACKAGE,
     FIX_PACKAGE,
@@ -56,6 +57,9 @@ class AuditorWindow(ctk.CTk):
         self._storage_root = None
         self._storage_current = None
         self.station = Station()
+        self._scan_evidence = ScanEvidence()
+        self._doctor_workflow = "adb"
+        self._scan_busy = False
         self.title("Android Driver Health Auditor Pro")
         self.geometry("1280x820")
         self.configure(fg_color=("#edf2f7", "#0b1220"))
@@ -74,16 +78,17 @@ class AuditorWindow(ctk.CTk):
         self._nav_buttons = {}
         for name in (
             "Dashboard",
+            "Developer readiness",
             "Devices",
-            "Files",
-            "Transfers",
-            "Backup & restore",
             "Driver audit",
             "Installer",
             "Repair",
-            "MTK toolkit",
             "ADB",
             "Fastboot",
+            "MTK toolkit",
+            "Files",
+            "Transfers",
+            "Backup & restore",
             "Reports",
             "Activity",
             "Support & diagnostics",
@@ -100,9 +105,8 @@ class AuditorWindow(ctk.CTk):
         self.after(200, self._present)
         if not (services.data_dir / "onboarding-seen").exists():
             self.after(700, self._onboarding)
-        self._scan_busy = False
         self.after(400, self.scan)
-        self.after(5000, self._refresh_devices)
+        self.after(20000, self._refresh_devices)
 
     def _close_requested(self):
         if self._storage_busy:
@@ -111,8 +115,8 @@ class AuditorWindow(ctk.CTk):
         self.destroy()
 
     def _onboarding(self):
-        if messagebox.askyesno("Welcome to ADHA Pro", "Connect an unlocked Android phone and choose File Transfer. USB debugging is optional for shared files. Open the support guide now?"):
-            self.show("Support & diagnostics")
+        if messagebox.askyesno("Welcome to ADHA Pro", "Open Developer readiness to check your Android tools, drivers, and USB connection?"):
+            self.show("Developer readiness")
         (self.services.data_dir / "onboarding-seen").touch()
 
     def _present(self) -> None:
@@ -130,6 +134,7 @@ class AuditorWindow(ctk.CTk):
             child.destroy()
         renderer = {
             "Dashboard": self._dashboard,
+            "Developer readiness": self._readiness,
             "Devices": self._devices,
             "Files": self._files,
             "Transfers": self._transfers,
@@ -150,12 +155,24 @@ class AuditorWindow(ctk.CTk):
     def _refresh_devices(self) -> None:
         if not self._storage_busy:
             self.scan()
-        self.after(5000, self._refresh_devices)
+        self.after(20000, self._refresh_devices)
 
     def scan(self) -> None:
         if self._scan_busy:
             return
         self._scan_busy = True
+        def finish(station):
+            self._scan_busy = False
+            if station is None:
+                self._scan_evidence = self._scan_evidence.with_failure()
+            else:
+                self.station = station
+                self._scan_evidence = ScanEvidence.success()
+            page = self._title.cget("text")
+            if page in {"Dashboard", "Devices", "Developer readiness"}:
+                # Refresh evidence without kicking the keyboard out of an open dialog.
+                self.show(page)
+
         def work() -> None:
             try:
                 station, note = scan_station()
@@ -168,20 +185,34 @@ class AuditorWindow(ctk.CTk):
                 for key in current.keys() & previous.keys():
                     if current[key].state != previous[key].state:
                         self.services.logs.add("connection", current[key].name + ": " + current[key].state)
-                self.station = station
                 if previous != current:
                     self.services.logs.add("activity", note)
-                self.after(0, lambda: self.show(self._title.cget("text")) if self._title.cget("text") in {"Devices", "Dashboard"} else None)
-            except Exception as exc:
-                self.services.logs.add("activity", f"Scan failed: {exc}")
-            finally:
-                self._scan_busy = False
+                self.after(0, lambda: finish(station))
+            except Exception:
+                try:
+                    self.services.logs.add("activity", "Device and driver scan failed.")
+                finally:
+                    self.after(0, lambda: finish(None))
 
         threading.Thread(target=work, daemon=True).start()
 
+    def _readiness(self) -> None:
+        from adha_pro.ui.readiness import render_readiness
+        render_readiness(self)
+
     def _dashboard(self) -> None:
-        result = evaluate(self.station)
-        ctk.CTkLabel(self._host, text=f"{result.score}  {result.label}", font=ctk.CTkFont(size=28, weight="bold")).pack(anchor="w", pady=8)
+        status = self._scan_evidence.status()
+        result = evaluate(self.station) if status == "current" else None
+        title = f"Host health {result.score}/100 · {result.label}" if result else "Driver health not yet confirmed"
+        ctk.CTkLabel(self._host, text=title, font=ctk.CTkFont(size=26, weight="bold")).pack(anchor="w", pady=8)
+        ctk.CTkLabel(self._host, text=self._scan_evidence.label(), wraplength=720).pack(anchor="w")
+        ctk.CTkLabel(self._host, text="The host score does not verify a phone, firmware, or safe flashing.",
+                     wraplength=720).pack(anchor="w")
+        ctk.CTkButton(self._host, text="Open Developer readiness",
+                      command=lambda: self.show("Developer readiness")).pack(anchor="w", pady=8)
+        if not result:
+            ctk.CTkButton(self._host, text="Scan now", command=self.scan).pack(anchor="w")
+            return
         ctk.CTkLabel(
             self._host,
             text=f"{self.station.env.computer_name}  ·  {self.station.env.os_name}  ·  admin={'yes' if self.station.env.is_admin else 'no'}",
@@ -207,6 +238,9 @@ class AuditorWindow(ctk.CTk):
 
     def _devices(self) -> None:
         ctk.CTkButton(self._host, text="Scan USB", command=self.scan).pack(anchor="w", pady=8)
+        if self._scan_evidence.status() != "current":
+            ctk.CTkLabel(self._host, text=self._scan_evidence.label()).pack(anchor="w")
+            return
         if not self.station.devices:
             ctk.CTkLabel(self._host, text="No supported device visible. If your phone only charges, select File Transfer and check the USB data cable.").pack(anchor="w")
             return
@@ -681,6 +715,11 @@ class AuditorWindow(ctk.CTk):
         ctk.CTkButton(self._host, text="Restore unencrypted backup", command=recover, height=42).pack(anchor="w", pady=8)
 
     def _audit(self) -> None:
+        ctk.CTkButton(self._host, text="Diagnose driver and USB health",
+                      command=lambda: self.show("Developer readiness")).pack(anchor="w", pady=8)
+        if self._scan_evidence.status() != "current":
+            ctk.CTkLabel(self._host, text=self._scan_evidence.label()).pack(anchor="w")
+            return
         for driver in self.station.drivers:
             ctk.CTkLabel(
                 self._host,
@@ -735,15 +774,11 @@ class AuditorWindow(ctk.CTk):
 
             def done() -> None:
                 if not ok and signature_blocked(note):
-                    reboot = messagebox.askyesno(
-                        "Driver is not signed",
-                        "Windows blocked this INF because it has no digital signature.\n\n"
-                        "The files are already in the driver repository. pnputil will keep refusing them until signature enforcement is off.\n\n"
-                        "Reboot now into Advanced Startup? After the restart choose Troubleshoot, Advanced options, Startup Settings, Restart, then press 7.\n"
-                        "Open ADHA Pro and click Install again.",
+                    messagebox.showwarning(
+                        "Windows rejected the driver",
+                        "Keep driver signature enforcement enabled. Check Windows Update or use a signed driver "
+                        "from the device manufacturer or Google, then rescan. No reboot was requested.",
                     )
-                    if reboot:
-                        run_cmd(["shutdown", "/r", "/o", "/t", "0"])
                 else:
                     messagebox.showinfo("Installer" if ok else "Installer failed", note[:1200])
                 self.scan()

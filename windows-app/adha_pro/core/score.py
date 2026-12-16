@@ -1,4 +1,4 @@
-"""Readiness score. Weights match the service-bench contract."""
+"""Host health score. A score is not device or firmware validation."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ DRIVER_IDS = (
 
 def readiness_label(score: int) -> str:
     if score >= 90:
-        return "Flash Ready"
+        return "Few host issues detected"
     if score >= 75:
         return "Minor Issues"
     if score >= 50:
@@ -76,10 +76,6 @@ def evaluate(station: Station) -> Evaluation:
                 deduct(f"{device.name}: USB access unavailable", -14)
         if env.platform_tools_installed and not (env.adb_responds and env.fastboot_responds):
             deduct("Platform-tools not responding", -12)
-    if not linux and not env.java_installed:
-        deduct("Java missing", -2)
-    if not linux and not env.is_admin:
-        deduct("Not running as administrator", -4)
     usbdk = _driver(station, "usbdk")
     if usbdk and usbdk.status != "missing" and env.usbdk_service == "stopped":
         deduct("UsbDk service stopped", -5)
@@ -113,7 +109,7 @@ def _conflicts(station: Station) -> list[Conflict]:
             Conflict(
                 "multi-adb",
                 "warning",
-                "Multiple ADB interfaces detected. Flashing issues may occur.",
+                "Multiple ADB interfaces detected in the driver inventory. Check the selected device and binding.",
                 "Interfaces: " + ", ".join(station.extra_adb),
                 "fix-duplicate-adb",
             )
