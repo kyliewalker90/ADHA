@@ -64,9 +64,9 @@ def analyze(station: Station) -> list[Advice]:
     if any(item.id == "multi-adb" for item in result.conflicts):
         advice.append(
             Advice(
-                problem="ADB drops the device or lists it as unauthorized at random.",
-                likely_causes=["More than one driver exposes an ADB interface."],
-                steps=["Remove the extra ADB interfaces and keep one signed package.", "Kill the ADB server and replug."],
+                problem="More than one ADB interface was found in the driver inventory.",
+                likely_causes=["This alone does not identify an authorization or connection failure."],
+                steps=["Use Connection Doctor to check the current target and authorization before changing a driver."],
                 fix_id="fix-duplicate-adb",
             )
         )
@@ -82,9 +82,9 @@ def analyze(station: Station) -> list[Advice]:
     if not advice:
         advice.append(
             Advice(
-                problem="No blocking fault is detected." if result.score >= 90 else "Review the deductions before flashing.",
+                problem="Few host issues detected." if result.score >= 90 else "Review the host warnings before continuing.",
                 likely_causes=["See the score factors for the exact gaps."],
-                steps=["Connect the phone in the mode you need after the red checks are clear."],
+                steps=["Verify your target in Connection Doctor. A host score does not validate firmware or flashing safety."],
             )
         )
     return advice

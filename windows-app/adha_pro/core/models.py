@@ -61,6 +61,7 @@ class Station:
     unsigned_extras: list[str] = field(default_factory=list)
     devices: list[Device] = field(default_factory=list)
     env: Environment = field(default_factory=Environment)
+    connection_checks: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

@@ -4,7 +4,14 @@ Windows 10 and Windows 11 service-bench toolkit for ADB, Fastboot, MediaTek, Qua
 
 The in-browser preview is a simulated station with the same scoring rules. This folder is the desktop build. It reads the PC it runs on.
 
-## 1.7 candidate · Recover interrupted work
+## 1.8 candidate · Driver health and developer readiness
+
+- **Connection Doctor:** Choose ADB development, Fastboot visibility, or USB file access. See what the last scan actually verified, what is blocking the goal, and what to do next. For scripting, use `adha-pro --doctor adb|fastboot|files` (choose one option) for JSON without device serials.
+- **Driver Health Baselines:** Save a local, identifier-free baseline before changing drivers, then compare observed status and tool changes after a fresh scan. ADHA does not infer that a driver was removed when a scan was incomplete.
+- **Checks:** Effective and shadowed Platform-tools, SDK/JDK layout with optional project requirements, Windows Device Manager problem codes, safer signed-driver guidance, and visible scan freshness. No score means a device is safe to flash.
+- Existing file transfer, backup and restore remain available. For current stable installers use GitHub Releases.
+
+## 1.7 · Recover interrupted work
 
 - **Reconnect and resume batches:** Under **Files**, choose **Queue multiple files…**. Pick a destination and open **Transfers** to start, pause, or resume. ADHA checks the saved source identity and file contents before copying. After a restart, reconnect the original storage; a different device is not accepted. A filesystem that changes identity when remounted may require a new batch.
 - **Restore Rehearsal:** Choose **Rehearse restore…** in **Backup & restore** or in Restore Preview. ADHA restores into a fresh local scratch folder, re-reads the files to check their hashes, and reports counts. Rehearsal writes temporary plaintext and then deletes it; ordinary deletion is not secure erasure.

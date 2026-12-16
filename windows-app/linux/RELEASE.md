@@ -1,14 +1,17 @@
-# ADHA Pro 1.7.0
+# ADHA Pro 1.8.0
 
 Ubuntu/Debian amd64 desktop utility. Ubuntu 24.04 is the CI target; other distributions are not yet validated.
 
 ## Install
 Download the Debian artifact from the successful pull request workflow, extract it and run:
 ```
-sudo apt install ./adha-pro_1.7.0_amd64.deb
+sudo apt install ./adha-pro_1.8.0_amd64.deb
 adha-pro
 ```
 Do not run the GUI as root. Reconnect USB after installation.
+
+## Developer readiness
+Open **Developer readiness** and choose ADB development, Fastboot visibility, or USB file access. Run a fresh scan before relying on the result. The SDK/JDK inspector reads the environment and package metadata without executing the executables it discovers. Use `adha-pro --doctor adb` for a short JSON report without device identifiers. Native Device Manager codes apply only to Windows.
 
 ## Shared storage
 Unlock the phone, select File Transfer, open it in your desktop file manager, then select its internal shared storage in ADHA Files. GVFS/FUSE is required. KDE-only or headless sessions may need additional setup. Storage capacity is filesystem-reported and may be unavailable.
@@ -20,7 +23,7 @@ Encrypted archives use AES-256-GCM records and scrypt with a random salt. Choose
 - CI package build, installed diagnostics, GUI pages, encryption tests, reinstall and removal.
 - Physical Pixel: MTP without debugging, file upload/download, storage browsing, encrypted backup, verify, restore, wrong password, cancellation and unplug during transfer.
 - Physical second Android vendor and ADB/Fastboot mode transitions.
-- Upgrade from 1.6.5 preserving local backups and logs.
+- Upgrade from 1.7.0 preserving local backups and logs.
 - Confirm non-root operation and desktop mounting on supported environments.
 - Review destructive legacy service tools; do not test on a phone containing irreplaceable data.
 - Independent security review before making strong security assurances.

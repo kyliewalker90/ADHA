@@ -38,7 +38,7 @@ def write_html(path: Path, station: Station) -> None:
 <style>body{{font-family:Segoe UI,sans-serif;margin:32px;color:#1a1d21}} table{{border-collapse:collapse;width:100%}} td,th{{border-bottom:1px solid #d8dce1;text-align:left;padding:6px}}</style>
 </head><body>
 <h1>Android Driver Health Auditor Pro</h1>
-<p>Readiness {payload["score"]} · {escape(str(payload["label"]))}</p>
+<p>Host health {payload["score"]} · {escape(str(payload["label"]))}</p>
 <h2>Conflicts</h2><ul>{items or "<li>None</li>"}</ul>
 <pre>{escape(json.dumps(payload, indent=2))}</pre>
 </body></html>"""
@@ -49,7 +49,7 @@ def write_pdf(path: Path, station: Station) -> None:
     payload = build_payload(station)
     lines = [
         "Android Driver Health Auditor Pro",
-        f"Readiness {payload['score']} {payload['label']}",
+        f"Host health {payload['score']} {payload['label']}",
         "",
     ]
     for label, delta in evaluate(station).factors:
