@@ -4,6 +4,13 @@ Windows 10 and Windows 11 service-bench toolkit for ADB, Fastboot, MediaTek, Qua
 
 The in-browser preview is a simulated station with the same scoring rules. This folder is the desktop build. It reads the PC it runs on.
 
+## 1.7 candidate · Recover interrupted work
+
+- **Reconnect and resume batches:** Under **Files**, choose **Queue multiple files…**. Pick a destination and open **Transfers** to start, pause, or resume. ADHA checks the saved source identity and file contents before copying. After a restart, reconnect the original storage; a different device is not accepted. A filesystem that changes identity when remounted may require a new batch.
+- **Restore Rehearsal:** Choose **Rehearse restore…** in **Backup & restore** or in Restore Preview. ADHA restores into a fresh local scratch folder, re-reads the files to check their hashes, and reports counts. Rehearsal writes temporary plaintext and then deletes it; ordinary deletion is not secure erasure.
+- **Transfer improvements:** Persistent per-file checkpoints, staged uploads on compatible destinations, actionable failure messages, independent file retry, and space/overlap checks before queueing. Native MTP uploads remain one-shot. Partial files are plaintext.
+- The Windows installer updates the existing **ADHA Pro 1.6** Start-menu shortcut so upgrades retain rollback support. The application and installed version are 1.7.0.
+
 ## 1.6.5 • Restore Preview
 
 Open **Backup & restore** and choose **Open backup** to authenticate and search an encrypted archive without a phone. Select a local folder or phone storage to compare by file contents. Use a separate empty destination if you need an older version of a file that already exists.

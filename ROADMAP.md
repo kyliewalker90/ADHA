@@ -1,6 +1,6 @@
 # ADHA Pro • From 1.6 to 2.0
 
-Four planned releases follow 1.6.0. The first, 1.6.5, introduces Restore Preview. Each release adds one new capability and five improvements to existing workflows. These are proposed milestones, with no release dates committed.
+Four planned releases follow 1.6.0. The first, 1.6.5, introduces Restore Preview. Each milestone adds new capabilities and improvements to existing workflows. These are proposed milestones, with no release dates committed.
 
 ## 1.6.5 • See what you can recover
 
@@ -18,11 +18,13 @@ Four planned releases follow 1.6.0. The first, 1.6.5, introduces Restore Preview
 
 **New feature — Reconnect and resume.** Offer to continue a paused job when the original device returns. Confirm device identity and file contents before resuming.
 
+**New feature — Restore Rehearsal.** Run a verified trial restore into temporary local storage without a phone. Report matching checksums without retaining filenames or plaintext.
+
 1. Persist the queue across app restarts, including file counts and the last successful step.
 2. Extend pause and resume from downloads to uploads where a provider supports safe staging.
 3. Separate connection failures, permission problems and storage limits with specific next actions.
 4. Retry failed files individually and preserve completed, verified files.
-5. Show required and available space for each queued destination and flag overlapping jobs.
+5. Check required and available space before queueing a batch and flag overlapping destinations.
 
 **Acceptance test.** Disconnect halfway through a multi-file copy, restart the app, connect a different phone, then reconnect the original. Only the original can resume. Compare all completed hashes with the originals.
 
@@ -34,7 +36,7 @@ Four planned releases follow 1.6.0. The first, 1.6.5, introduces Restore Preview
 2. Show changes by folder before each backup and distinguish renamed files from duplicates.
 3. Explain how much space a retention change would reclaim before applying it.
 4. Check snapshot dependencies and prevent deletion of content required by retained versions.
-5. Add a guided restore rehearsal to an empty local folder and report checksum results.
+5. Let users rehearse a retained snapshot and its standalone export with the 1.7 verification flow.
 
 **Acceptance test.** Add, edit, rename and delete files over three snapshots. Recover every retained version after pruning. Restore an exported archive on another machine without the original catalog. Keep 1.6 archives readable.
 

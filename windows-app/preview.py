@@ -49,7 +49,7 @@ class PreviewApp(AuditorWindow):
         services = SimpleNamespace(data_dir=data, backup_dir=data / "backups", logs=LogStore(data / "activity.sqlite"))
         super().__init__(services)
         self.geometry("1080x740")
-        self.title("ADHA Pro 1.6.5   /   Restore Preview")
+        self.title("ADHA Pro 1.7.0   /   Restore Preview")
         self._storage_root = self._storage_current = phone
         for name, button in self._nav_buttons.items():
             if name not in ("Backup & restore", "Activity"):
