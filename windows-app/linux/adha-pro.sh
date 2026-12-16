@@ -1,4 +1,5 @@
 #!/bin/sh
+set -eu
 ROOT=/usr/lib/adha-pro
 export PATH="${ROOT}/packages/platform-tools:${HOME}/.adha/tools/platform-tools:${PATH}"
 export LD_LIBRARY_PATH="${ROOT}/python/lib${LD_LIBRARY_PATH:+:${LD_LIBRARY_PATH}}"

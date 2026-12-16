@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import os
+import ctypes.util
+from pathlib import Path
 import platform
 import shutil
 import subprocess
@@ -89,7 +91,7 @@ def environment_probe() -> Environment:
         is_admin=is_admin(),
         signature_enforcement=signature_enforced(),
         usbdk_service=usbdk,
-        libusb_ok=usbdk == "running",
+        libusb_ok=bool(ctypes.util.find_library("usb-1.0")) if sys.platform.startswith("linux") else usbdk == "running",
         os_name=f"{platform.system()} {platform.release()}",
         build=platform.version(),
         cpu=platform.processor() or platform.machine(),
@@ -116,28 +118,47 @@ def _service_state(name: str) -> str:
     return "stopped"
 
 
+def platform_tool(name):
+    if os.name == "nt":
+        from adha_pro.main import data_dir
+        for root in (data_dir() / "tools", Path(__file__).resolve().parents[2]):
+            path = root / "platform-tools" / (name + ".exe")
+            if path.is_file():
+                return str(path)
+    return shutil.which(name)
+
+
 def device_probe() -> list[Device]:
     devices: list[Device] = []
-    if shutil.which("adb"):
-        _code, text = run_cmd(["adb", "devices", "-l"])
-        devices.extend(_parse_adb(text))
-    if shutil.which("fastboot"):
-        _code, text = run_cmd(["fastboot", "devices"])
-        devices.extend(_parse_fastboot(text))
-    devices.extend(_wmi_special_modes())
+    if adb := platform_tool("adb"):
+        _code, text = run_cmd([adb, "devices", "-l"])
+        if _code == 0:
+            devices.extend(_parse_adb(text))
+    if fastboot := platform_tool("fastboot"):
+        _code, text = run_cmd([fastboot, "devices"])
+        if _code == 0:
+            devices.extend(_parse_fastboot(text))
+    if sys.platform.startswith("linux"):
+        devices.extend(_linux_usb_devices())
+    elif os.name == "nt":
+        devices.extend(_wmi_special_modes())
+        devices.extend(_google_usb_devices(_present_usb_ids(), devices))
     return devices
 
 
 def _parse_adb(text: str) -> list[Device]:
     found: list[Device] = []
-    for line in text.splitlines()[1:]:
+    for line in text.splitlines():
         parts = line.split()
-        if len(parts) < 2 or parts[1] not in {"device", "recovery", "sideload", "unauthorized", "offline"}:
+        if len(parts) < 2:
+            continue
+        state = "USB access unavailable" if parts[1:3] == ["no", "permissions"] else parts[1]
+        if state not in {"device", "recovery", "sideload", "unauthorized", "offline", "USB access unavailable"}:
             continue
         model = _field(parts, "model:") or "Android device"
         product = _field(parts, "product:")
         found.append(
-            Device("adb", model, product or model, "", "", parts[0], "unknown", "", "", "", parts[1])
+            Device("adb", model, product or model, "", "", parts[0], "unknown", "", "", "", state)
         )
     return found
 
@@ -154,24 +175,144 @@ def _parse_fastboot(text: str) -> list[Device]:
     for line in text.splitlines():
         parts = line.split()
         if len(parts) >= 2 and parts[1] == "fastboot":
-            found.append(Device("fastboot", "Fastboot device", "", "", "", parts[0], "unknown", "18D1", "4EE0", "", "fastboot"))
+            found.append(Device("fastboot", "Fastboot device", "", "", "", parts[0], "unknown", "", "", "", "fastboot"))
     return found
+
+
+def _linux_usb_devices(root: Path = Path("/sys/bus/usb/devices"), dev_root: Path = Path("/dev/bus/usb")) -> list[Device]:
+    """Observe USB descriptors without opening or modifying a phone."""
+    found = []
+    def read(folder, name):
+        try:
+            return (folder / name).read_text().strip()
+        except OSError:
+            return ""
+    for folder in sorted(root.glob("*")):
+        vid, pid = read(folder, "idVendor").upper(), read(folder, "idProduct").upper()
+        interfaces = list(root.glob(folder.name + ":*")) + list(folder.glob(folder.name + ":*"))
+        mtp = any("mtp" in read(i, "interface").lower() or (read(i, "bInterfaceClass").lower(), read(i, "bInterfaceSubClass").lower(), read(i, "bInterfaceProtocol").lower()) == ("06", "01", "01") for i in interfaces)
+        if vid == "0E8D" and pid in {"2000", "0003", "2001"}:
+            mode, name = "mtk-preloader", "MediaTek USB service device"
+        elif (vid, pid) == ("05C6", "9008"):
+            mode, name = "edl", "Qualcomm QDLoader 9008"
+        elif mtp:
+            mode, name = "mtp", read(folder, "product") or "MTP/PTP USB device"
+        elif vid == "18D1":
+            mode, name = "usb", read(folder, "product") or "Google USB device"
+        elif vid == "04E8":
+            mode, name = "usb", "Samsung USB device"
+        else:
+            continue
+        bus, number = read(folder, "busnum"), read(folder, "devnum")
+        node = dev_root / bus.zfill(3) / number.zfill(3)
+        state = "accessible" if bus and number and os.access(node, os.R_OK | os.W_OK) else "USB access unavailable"
+        if mode == "mtp":
+            state = "MTP/PTP interface detected; " + state
+        found.append(Device(mode, name, read(folder, "product"), read(folder, "manufacturer"), "", read(folder, "serial") or folder.name, "unknown", vid, pid, str(node), state))
+    return found
+
+
+def _present_usb_ids():
+    """Enumerate currently present USB nodes even without WMI or platform-tools."""
+    import ctypes
+    import logging
+    cm = ctypes.WinDLL("cfgmgr32.dll")
+    flags = 0x00000001 | 0x00000100  # ENUMERATOR | PRESENT
+    for _ in range(3):
+        length = ctypes.c_ulong()
+        if cm.CM_Get_Device_ID_List_SizeW(ctypes.byref(length), "USB", flags):
+            break
+        buf = ctypes.create_unicode_buffer(length.value)
+        result = cm.CM_Get_Device_ID_ListW("USB",buf,length.value,flags)
+        if result == 0:
+            return [s for s in buf[:].split("\0") if s]
+        if result != 0x1A:  # CR_BUFFER_SMALL during a mode switch
+            break
+    logging.warning("Windows USB enumeration unavailable")
+    return []
+
+
+def _google_usb_devices(ids, known):
+    """Never infer storage access or a Pixel model from Google's vendor ID."""
+    seen = {d.serial.casefold() for d in known if d.serial}
+    for instance in ids:
+        parts = instance.split("\\")
+        if len(parts) != 3 or parts[0].upper() != "USB" or "&MI_" in parts[1].upper():
+            continue
+        vid, pid = _vid_pid(instance)
+        serial = parts[-1]
+        if vid != "18D1" or not pid or serial.casefold() in seen:
+            continue
+        if any(d.mode == "mtp" and (d.serial.casefold() == instance.casefold() or
+               _usb_parent(d.serial).casefold() == instance.casefold()) for d in known):
+            continue
+        seen.add(serial.casefold())
+        state = "USB connected Â· File Transfer not detected"
+        if pid == "4EE7":
+            state = "USB connected Â· ADB interface Â· No File Transfer"
+        yield Device("usb", "Google USB device", "", "Google", "", serial,
+                     "unknown", vid, pid, "", state)
+
+
+def _usb_parent(instance):
+    if os.name != "nt" or not instance:
+        return ""
+    import ctypes
+    cm = ctypes.WinDLL("cfgmgr32.dll")
+    child, parent = ctypes.c_ulong(), ctypes.c_ulong()
+    buf = ctypes.create_unicode_buffer(256)
+    if (not cm.CM_Locate_DevNodeW(ctypes.byref(child), instance, 0)
+            and not cm.CM_Get_Parent(ctypes.byref(parent), child, 0)
+            and not cm.CM_Get_Device_IDW(parent, buf, len(buf), 0)):
+        return buf.value
+    return ""
+
+
+class WindowsPnP:
+    """Read ordinary values while the calling thread owns its COM apartment."""
+    def Win32_PnPEntity(self):
+        import pythoncom
+        initialized = False
+        try:
+            pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+            initialized = True
+        except pythoncom.com_error as error:
+            if error.hresult != -2147417850:  # RPC_E_CHANGED_MODE: already MTA
+                raise
+        try:
+            return self._snapshot()
+        finally:
+            if initialized:
+                pythoncom.CoUninitialize()
+
+    @staticmethod
+    def _snapshot():
+        from types import SimpleNamespace
+        from win32com.client import GetObject
+        fields = "Name DeviceID PNPClass Present Service Status ConfigManagerErrorCode".split()
+        service = GetObject("winmgmts:root/cimv2")
+        rows = service.ExecQuery("SELECT " + ", ".join(fields) + " FROM Win32_PnPEntity")
+        return [SimpleNamespace(**{field: row.Properties_(field).Value for field in fields})
+                for row in rows]
 
 
 def _wmi_special_modes() -> list[Device]:
     if os.name != "nt":
         return []
+    return _windows_devices(WindowsPnP())
+
+
+def _windows_devices(client):
+    found = []
     try:
-        import wmi
-    except ImportError:
-        return []
-    found: list[Device] = []
-    try:
-        client = wmi.WMI()
         for entity in client.Win32_PnPEntity():
             name = entity.Name or ""
             device_id = entity.DeviceID or ""
             vid, pid = _vid_pid(device_id)
+            if getattr(entity,"Present",None) is False:
+                continue
+            if getattr(entity,"PNPClass","") == "WPD" or "mtp" in name.lower():
+                found.append(Device("mtp",name or "Portable device","","","",device_id,"unknown",vid,pid,"","connected"))
             if vid == "0E8D" and pid in {"2000", "0003", "2001"}:
                 found.append(Device("mtk-preloader", "MediaTek preloader", "", "MediaTek", "", device_id, "unknown", vid, pid, _com_port(name), "preloader"))
             if "9008" in name or (vid == "05C6" and pid == "9008"):
@@ -256,12 +397,12 @@ def classify_drivers(pnputil_text: str, driverquery_text: str) -> list[Driver]:
             Driver(
                 id=driver_id,
                 name=name,
-                version=version if present and not generic else ("—" if not present else "inbox"),
-                provider="ADHA Local" if marker else ("Detected" if present else "—"),
-                date="—",
+                version=version if present and not generic else ("â€”" if not present else "inbox"),
+                provider="ADHA Local" if marker else ("Detected" if present else "â€”"),
+                date="â€”",
                 signature="invalid" if generic else ("signed" if present else "na"),
                 status="conflict" if generic else ("installed" if present else "missing"),
-                inf=marker or "—",
+                inf=marker or "â€”",
                 binding="USB Serial Device (usbser.sys)" if generic else (name if present else "Not present"),
             )
         )
@@ -270,12 +411,14 @@ def classify_drivers(pnputil_text: str, driverquery_text: str) -> list[Driver]:
 
 def scan_station() -> tuple[Station, str]:
     if os.name != "nt":
-        note = "Scanned bundled ADB, Fastboot, and udev rules."
+        note = "Scanned ADB, Fastboot and Linux USB sysfs descriptors."
     else:
         note = "Scanned pnputil, driverquery, and WMI."
     raw = collect_raw()
     extra = _extra_adb(raw.driverquery_text + raw.pnputil_text)
     drivers = classify_drivers(raw.pnputil_text, raw.driverquery_text)
+    if sys.platform.startswith("linux"):
+        drivers = [d for d in drivers if d.id in {"adb", "fastboot"}]
     _mark_platform_tools(drivers)
     station = Station(
         drivers=drivers,
@@ -304,8 +447,10 @@ def _mark_platform_tools(drivers: list[Driver]) -> None:
                 continue
             driver.status = "installed"
             driver.provider = "platform-tools"
-            driver.signature = "signed"
-            driver.version = "36"
+            driver.signature = "na"
+            code, output = run_cmd([found, "version" if binary == "adb" else "--version"])
+            driver.status = "installed" if code == 0 else "conflict"
+            driver.version = _version_token(output) if code == 0 else "â€”"
             driver.binding = found
             driver.inf = "udev"
 

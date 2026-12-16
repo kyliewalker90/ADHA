@@ -1,8 +1,9 @@
-name: Build Linux Debian package
+name: Build and verify ADHA Pro
 
 on:
   push:
-    branches: [main]
+    branches: [main, release/v1.6.0]
+  pull_request:
     paths:
       - "windows-app/**"
       - ".github/workflows/linux-deb.yml"
@@ -17,6 +18,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install packaging tools
         run: |
@@ -30,13 +33,149 @@ jobs:
 
       - name: Verify package metadata
         run: |
-          dpkg-deb --info public/adha-pro_1.0.2_amd64.deb
-          dpkg-deb --contents public/adha-pro_1.0.2_amd64.deb
+          dpkg-deb --info public/adha-pro_1.6.0_amd64.deb
+          test "$(dpkg-deb -f public/adha-pro_1.6.0_amd64.deb Version)" = 1.6.0
+
+      - name: Verify installed launcher and GUI runtime
+        run: |
+          set -eux
+          pkg=public/adha-pro_1.6.0_amd64.deb
+          test "$(dpkg-deb -f "$pkg" Package)" = "adha-pro"
+          test "$(dpkg-deb -f "$pkg" Architecture)" = "amd64"
+          mkdir -p "$RUNNER_TEMP/adha-unpack"
+          dpkg-deb -x "$pkg" "$RUNNER_TEMP/adha-unpack"
+          root="$RUNNER_TEMP/adha-unpack/usr/lib/adha-pro"
+          test -x "$root/python/bin/python3"
+          test -f "$root/python/lib/tcl9.0/init.tcl"
+          test -f "$root/python/lib/tk9.0/tk.tcl"
+          test -f "$RUNNER_TEMP/adha-unpack/usr/share/applications/adha-pro.desktop"
+          test -f "$RUNNER_TEMP/adha-unpack/usr/lib/udev/rules.d/99-adha-android.rules"
+          grep -q 'tcl9.0' "$RUNNER_TEMP/adha-unpack/usr/bin/adha-pro"
+          grep -q 'tk9.0' "$RUNNER_TEMP/adha-unpack/usr/bin/adha-pro"
+          PYTHONPATH="$root" PYTHONNOUSERSITE=1 \
+          TCL_LIBRARY="$root/python/lib/tcl9.0" \
+          TK_LIBRARY="$root/python/lib/tk9.0" \
+          LD_LIBRARY_PATH="$root/python/lib" \
+            "$root/python/bin/python3" -c 'import tkinter, customtkinter; from adha_pro.main import main; print("linux launcher imports OK")'
+
+      - name: Install package and test desktop startup
+        run: |
+          sudo apt-get install -y xvfb xauth ./public/adha-pro_1.6.0_amd64.deb
+          root=/usr/lib/adha-pro
+          export PYTHONPATH="$root"
+          export LD_LIBRARY_PATH="$root/python/lib"
+          export TCL_LIBRARY="$root/python/lib/tcl9.0"
+          export TK_LIBRARY="$root/python/lib/tk9.0"
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_linux_usb.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_storage.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_encrypted_backup.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_support.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_transfer.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_resume.py
+          "$root/python/bin/python3" -m unittest discover -s windows-app/tests -p test_jobs.py
+          test "$(adha-pro --version)" = "ADHA Pro 1.6.0"
+          adha-pro --support "$RUNNER_TEMP/adha-support.zip"
+          xvfb-run -a "$root/python/bin/python3" -c 'import tempfile; from pathlib import Path; from adha_pro.ui.app import Services, AuditorWindow; d=tempfile.TemporaryDirectory(); Path(d.name,"onboarding-seen").touch(); w=AuditorWindow(Services(Path(d.name))); [w.show(p) for p in ("Devices","Files","Transfers","Backup & restore","ADB","Fastboot","Activity","Support & diagnostics","Settings","Dashboard")]; w.after(250, w.destroy); w.mainloop()'
+          adha-pro --diagnostics > "$RUNNER_TEMP/adha-diagnostics.json"
+          python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d["station"]["env"]["os_name"].startswith("Linux")' "$RUNNER_TEMP/adha-diagnostics.json"
+          unzip -t "$RUNNER_TEMP/adha-support.zip"
+          (cd public && sha256sum adha-pro_1.6.0_amd64.deb > SHA256SUMS && sha256sum -c SHA256SUMS)
+          adb version
+          fastboot --version
+
+      - name: Verify upgrade from previous package
+        run: |
+          set -eux
+          curl -fL --retry 3 -o "$RUNNER_TEMP/adha-pro_1.4.4_amd64.deb" https://github.com/kyliewalker90/ADHA/releases/download/v1.4.4/adha-pro_1.4.4_amd64.deb
+          echo "d4c7701b8199af67e34d0dbf2db65dbf7f1e4c8d96c220d7c8091dc9632bce4b  $RUNNER_TEMP/adha-pro_1.4.4_amd64.deb" | sha256sum -c -
+          sudo apt-get install -y --allow-downgrades "$RUNNER_TEMP/adha-pro_1.4.4_amd64.deb"
+          mkdir -p "$HOME/.adha/backups"
+          printf "preserve me" > "$HOME/.adha/backups/upgrade-test.txt"
+          sudo apt-get install -y ./public/adha-pro_1.6.0_amd64.deb
+          test "$(cat "$HOME/.adha/backups/upgrade-test.txt")" = "preserve me"
+          adha-pro --diagnostics > /dev/null
+
+      - name: Verify reinstall and removal
+        run: |
+          sudo apt-get install -y --reinstall ./public/adha-pro_1.6.0_amd64.deb
+          adha-pro --diagnostics > /dev/null
+          sudo apt-get remove -y adha-pro
+          test ! -e /usr/bin/adha-pro
+          sudo apt-get install -y ./public/adha-pro_1.6.0_amd64.deb
+          adha-pro --diagnostics > /dev/null
 
       - name: Upload Debian installer
         uses: actions/upload-artifact@v4
         with:
           name: adha-pro-deb-amd64
-          path: public/adha-pro_1.0.2_amd64.deb
+          path: |
+            public/adha-pro_1.6.0_amd64.deb
+            public/SHA256SUMS
           if-no-files-found: error
           retention-days: 30
+
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: powershell
+        working-directory: windows-app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test Windows dependencies and startup
+        run: |
+          python -m pip install --only-binary=:all: --require-hashes -r windows-runtime.lock
+          if ($LASTEXITCODE) { exit 1 }
+          python -X utf8 -m unittest discover -s tests
+          if ($LASTEXITCODE) { exit 1 }
+          python -X utf8 setup_check.py
+          if ($LASTEXITCODE) { exit 1 }
+          $errors = $null
+          $tokens = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'test-clean-install.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors) { throw $errors }
+      - name: Build Setup and exercise rollback
+        run: |
+          ./build-setup.ps1
+          Rename-Item outputs/ADHAPro-Setup.exe ADHAPro-Setup-1.6.0.exe
+          Compress-Archive outputs/ADHAPro-Setup-1.6.0.exe outputs/ADHAPro-Windows-1.6.0.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: windows-app/outputs/ADHAPro-*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/release/v1.6.0'
+    needs: [build-deb, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - name: Publish the tested installers from main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GH_REPO/commits/main --jq .sha)" = "$GITHUB_SHA"
+          unzip -p ADHAPro-Windows-1.6.0.zip ADHAPro-Setup-1.6.0.exe | cmp - ADHAPro-Setup-1.6.0.exe
+          sha256sum ADHAPro-Setup-1.6.0.exe ADHAPro-Windows-1.6.0.zip adha-pro_1.6.0_amd64.deb > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          cat > notes.md <<'NOTES'
+          Windows 10/11 x64 users can run the unsigned installer or extract the ZIP. Setup includes a private Python runtime, verifies startup and restores the previous shortcut and uninstall entry on activation failure. It still needs internet access for Google's Android platform tools. Existing 1.4 installations remain available separately.
+
+          Debian and Ubuntu amd64 users can install the package with `sudo apt install ./adha-pro_1.6.0_amd64.deb`.
+
+          Windows USB diagnostics now release COM objects before closing the query session. MTP support remains experimental. Verify a small restore before relying on backups. Private app data is excluded. Review diagnostic exports before sharing.
+          NOTES
+          gh release create v1.6.0 --target "$GITHUB_SHA" --title "ADHA Pro 1.6.0 for Windows and Linux" --notes-file notes.md --latest ADHAPro-Setup-1.6.0.exe ADHAPro-Windows-1.6.0.zip adha-pro_1.6.0_amd64.deb SHA256SUMS

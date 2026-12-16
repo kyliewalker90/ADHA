@@ -2,4 +2,18 @@ customtkinter>=5.2.2
 psutil>=6.1.0
 requests>=2.32.0
 pywin32>=308; platform_system=="Windows"
-WMI>=1.5.1; platform_system=="Windows"
+pillow
+pycryptodome>=3.21
+pycryptodomex
+pyserial
+pyusb
+colorama
+winrt-Windows.Foundation>=3.0; platform_system=="Windows"
+winrt-Windows.Foundation.Collections>=3.0; platform_system=="Windows"
+winrt-Windows.Devices.Portable>=3.0; platform_system=="Windows"
+winrt-Windows.Devices.Enumeration>=3.0; platform_system=="Windows"
+winrt-Windows.Storage>=3.0; platform_system=="Windows"
+winrt-Windows.Storage.Streams>=3.0; platform_system=="Windows"
+winrt-Windows.Storage.FileProperties>=3.0; platform_system=="Windows"
+winrt-Windows.Storage.Search>=3.0; platform_system=="Windows"
+winrt-Windows.System>=3.0; platform_system=="Windows"

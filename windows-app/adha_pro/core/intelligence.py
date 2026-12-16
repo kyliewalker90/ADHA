@@ -9,6 +9,13 @@ def mtk_ready(station: Station) -> list[tuple[str, bool, str]]:
     vcom = _driver(station, "mtk-vcom")
     usbdk = _driver(station, "usbdk")
     env = station.env
+    if env.os_name.startswith("Linux"):
+        devices = [d for d in station.devices if d.mode == "mtk-preloader"]
+        return [
+            ("Python installed", env.python_installed, env.python_version),
+            ("libusb backend", env.libusb_ok, "Available" if env.libusb_ok else "Unavailable"),
+            ("MediaTek USB access", any(d.state == "accessible" for d in devices), "Connect an accessible MediaTek service device"),
+        ]
     return [
         ("Python installed", env.python_installed, env.python_version or "Missing"),
         ("Python on PATH", env.python_installed and env.python_on_path, "PATH" if env.python_on_path else "Not on PATH"),
@@ -21,6 +28,8 @@ def mtk_ready(station: Station) -> list[tuple[str, bool, str]]:
 
 
 def analyze(station: Station) -> list[Advice]:
+    if station.env.os_name.startswith("Linux"):
+        return [Advice("Linux USB readiness", ["USB access and tool availability are checked; firmware compatibility is not verified."], ["Check USB permissions, reconnect the device, and verify its mode before servicing."])]
     result = evaluate(station)
     advice: list[Advice] = []
     pre = _driver(station, "mtk-preloader")
