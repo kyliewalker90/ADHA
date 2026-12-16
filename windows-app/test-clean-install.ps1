@@ -26,7 +26,8 @@ with No. If setup fails, inspect setup.log locally before sharing it.
 param(
     [Parameter(Mandatory)] [string] $Installer,
     [ValidateSet('NoPython', 'ExistingPython')] [string] $Scenario = 'NoPython',
-    [ValidateRange(30, 1800)] [int] $InstallTimeoutSeconds = 900
+    # A fresh Windows guest can spend over 15 minutes verifying and installing Python.
+    [ValidateRange(30, 1800)] [int] $InstallTimeoutSeconds = 1800
 )
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -93,7 +94,28 @@ try {
         $button = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $name)
         if ($button -and $button.Current.IsEnabled) { $button }
     }
-    $installButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+    $invoke = $null
+    if ($installButton.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$invoke)) {
+        $invoke.Invoke()
+    } else {
+        # Some WinForms providers expose the button without InvokePattern.
+        # Send BM_CLICK only to the Install child of this Setup window.
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class SetupButton {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, IntPtr cls, string title);
+    [DllImport("user32.dll")]
+    public static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr wp, IntPtr lp);
+}
+'@
+        $zero = [IntPtr]::Zero
+        $handle = [SetupButton]::FindWindowEx($setup.MainWindowHandle, $zero, $zero, 'Install')
+        if ($handle -eq $zero -or -not [SetupButton]::PostMessage($handle, 0x00F5, $zero, $zero)) {
+            throw 'Could not activate the Setup Install button.'
+        }
+    }
 
     $null = Wait-ForResult 'successful installation' $InstallTimeoutSeconds {
         $setup.Refresh()
