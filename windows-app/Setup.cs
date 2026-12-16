@@ -44,7 +44,7 @@ class Setup : Form {
  static void Run(string exe,string args,string dir){
   var psi=new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=dir,RedirectStandardOutput=true,RedirectStandardError=true};
   psi.EnvironmentVariables.Remove("PYTHONPATH");psi.EnvironmentVariables.Remove("PYTHONHOME");
-  File.AppendAllText(log,"\\r\\nStarting: "+exe+" "+args+" | cwd="+dir+"\\r\\n");
+  File.AppendAllText(log,"\r\nStarting: "+exe+" "+args+" | cwd="+dir+"\r\n");
   if(!File.Exists(exe))throw new FileNotFoundException("Required executable was not found",exe);
   try {
   using(var p=Process.Start(psi)){
@@ -53,7 +53,7 @@ class Setup : Form {
    if(p.ExitCode!=0)throw new Exception(Path.GetFileName(exe)+" returned "+p.ExitCode+". See setup log.");
   }
   } catch(System.ComponentModel.Win32Exception ex) {
-   File.AppendAllText(log,"Process launch failed: "+exe+" | NativeErrorCode="+ex.NativeErrorCode+" | "+ex+"\\r\\n");
+   File.AppendAllText(log,"Process launch failed: "+exe+" | NativeErrorCode="+ex.NativeErrorCode+" | "+ex+"\r\n");
    throw new IOException("Windows blocked launching "+Path.GetFileName(exe)+" (error "+ex.NativeErrorCode+"). Check the setup log for the full path and Windows security policy.",ex);
   }
  }
