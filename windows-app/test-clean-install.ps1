@@ -6,7 +6,9 @@ Exercises the real ADHA Pro Windows installer and Start-menu launch.
 Run in an interactive Windows 10/11 x64 VM with network access, as a
 standard user, from a clean snapshot without ADHA. Use x64 Windows
 PowerShell (-STA). Build the installer separately and copy it to the VM;
-the test VM must not have Python 3.12 for NoPython. Revert the snapshot
+the test VM must not have Python 3.12 for NoPython. To build, run
+windows-app\build-setup.ps1 on a separate Windows machine, then copy
+windows-app\outputs\ADHAPro-Setup.exe. Revert the snapshot
 afterwards. The script does not change execution policy or remove software.
 
 Run NoPython first. To cover the original failure path, restore the clean
@@ -96,16 +98,20 @@ try {
     $null = Wait-ForResult 'successful installation' $InstallTimeoutSeconds {
         $setup.Refresh()
         if ($setup.HasExited) { throw "Setup exited before writing the installation record (code $($setup.ExitCode))." }
+        if ($setup.MainWindowHandle -eq [IntPtr]::Zero) { return }
         $window = [Windows.Automation.AutomationElement]::FromHandle($setup.MainWindowHandle)
-        $closeName = [Windows.Automation.PropertyCondition]::new(
-            [Windows.Automation.AutomationElement]::NameProperty, 'Close')
-        $closeButton = $window.FindFirst([Windows.Automation.TreeScope]::Descendants, $closeName)
-        if (-not $closeButton -or -not $closeButton.Current.IsEnabled) { return }
-        if (-not (Test-Path -LiteralPath $uninstall) -or -not (Test-Path -LiteralPath $linkPath)) {
-            throw 'Setup ended without an uninstall entry and Start-menu shortcut.'
+        $labels = [Windows.Automation.PropertyCondition]::new(
+            [Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Text)
+        foreach ($label in $window.FindAll([Windows.Automation.TreeScope]::Descendants, $labels)) {
+            if ($label.Current.Name -like 'Setup stopped.*') { throw $label.Current.Name }
         }
-        $closeButton.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-        $true
+        if ((Test-Path -LiteralPath $uninstall) -and (Test-Path -LiteralPath $linkPath)) { $true }
+    }
+    # Setup sets its closing guard back to false after completing installation.
+    $null = Wait-ForResult 'Setup to close' 15 {
+        $setup.Refresh()
+        if ($setup.HasExited) { return $true }
+        [void] $setup.CloseMainWindow()
     }
 
     $entry = Get-ItemProperty -LiteralPath $uninstall
