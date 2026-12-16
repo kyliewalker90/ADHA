@@ -159,19 +159,30 @@ def _walk(inp, key, header, target=None, progress=lambda msg: None, cancelled=la
                 remaining -= len(block)-1
                 bytes_progress(inp.tell(),total)
             if out is not None:
-                out.close()
-                out = None
+                finished, out = out, None
+                finished.close()
                 if digest(dst) != expected.hexdigest():
                     raise IOError("Restored file checksum mismatch")
                 copied += 1
             if inspect_file is not None and include:
                 inspect_file(rel, meta["size"], expected.hexdigest())
             count += 1
-        except Exception:
+        except Exception as failure:
             if out is not None:
-                out.close()
+                try:
+                    out.close()
+                except Exception:
+                    # A portable device can fail both the write and the close.
+                    # Still attempt cleanup, and keep the original failure.
+                    pass
             if created:
-                dst.unlink(missing_ok=True)
+                try:
+                    dst.unlink(missing_ok=True)
+                except (OSError, ValueError):
+                    raise OSError(
+                        "Restore stopped and an incomplete file may remain. "
+                        "Check the destination before retrying."
+                    ) from failure
             raise
 
 def _open_header(inp, password):

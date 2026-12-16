@@ -115,3 +115,69 @@ class PreviewTests(unittest.TestCase):
                                     bytes_progress=lambda done, total: updates.append((done, total)))
         self.assertEqual(count, 4)
         self.assertEqual(updates[-1], (archive.stat().st_size,) * 2)
+
+    def _interrupted_output(self, path, write_error=None):
+        from unittest.mock import Mock
+        open_path = Path.open
+        stream = Mock()
+
+        def open_file(obj, mode="r", *args, **kwargs):
+            handle = open_path(obj, mode, *args, **kwargs)
+            if obj != path or mode != "xb":
+                return handle
+
+            def write(data):
+                if write_error is not None:
+                    handle.write(data[:1])
+                    raise write_error
+                return handle.write(data)
+
+            def close():
+                handle.close()
+                raise OSError("device rejected close")
+
+            stream.write.side_effect = write
+            stream.close.side_effect = close
+            return stream
+
+        return stream, patch.object(Path, "open", open_file)
+
+    def test_failed_close_removes_new_file_without_retrying_close(self):
+        target = self.dst / "DCIM/a.jpg"
+        plan = r.preview(self.archive, self.password, self.dst)
+        stream, mock_open = self._interrupted_output(target)
+        with mock_open, self.assertRaisesRegex(OSError, "device rejected close"):
+            r.recover(plan, [Path("DCIM/a.jpg")], self.password)
+        stream.close.assert_called_once()
+        self.assertFalse(target.exists())
+
+    def test_failed_close_during_cancellation_does_not_prevent_cleanup(self):
+        target = self.dst / "DCIM/a.jpg"
+        plan = r.preview(self.archive, self.password, self.dst)
+        stream, mock_open = self._interrupted_output(target, InterruptedError("cancelled mid-write"))
+        with mock_open, self.assertRaisesRegex(InterruptedError, "cancelled mid-write"):
+            r.recover(plan, [Path("DCIM/a.jpg")], self.password)
+        stream.close.assert_called_once()
+        self.assertFalse(target.exists())
+
+    def test_disconnected_destination_warns_if_cleanup_cannot_be_verified(self):
+        target = self.dst / "DCIM/a.jpg"
+        target.parent.mkdir()
+        untouched = target.parent / "b.jpg"
+        untouched.write_bytes(b"existing")
+        plan = r.preview(self.archive, self.password, self.dst)
+        stream, mock_open = self._interrupted_output(target, OSError("connection lost"))
+        unlink_path = Path.unlink
+
+        def unlink_file(obj, *args, **kwargs):
+            if obj == target:
+                raise OSError("device disappeared")
+            return unlink_path(obj, *args, **kwargs)
+
+        with mock_open, patch.object(Path, "unlink", unlink_file):
+            with self.assertRaisesRegex(OSError, "an incomplete file may remain") as raised:
+                r.recover(plan, [Path("DCIM/a.jpg")], self.password)
+        stream.close.assert_called_once()
+        self.assertEqual(str(raised.exception.__cause__), "connection lost")
+        self.assertEqual(target.read_bytes(), b"l")
+        self.assertEqual(untouched.read_bytes(), b"existing")
