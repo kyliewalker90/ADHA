@@ -77,7 +77,13 @@ def _interface(entity, match):
     vid, pid = (v.upper() for v in match.groups())
     name = getattr(entity, "Name", None) or ""
     pnp = (getattr(entity, "PNPClass", None) or "").casefold()
-    # Names and class are only used to identify an interface, never exposed.
+    # A Samsung phone may advertise a user-chosen name without any Android keywords.
+    # Require the known USB product and its Windows MTP binding, not just a vendor ID:
+    # sibling modem/composite rows share the same VID/PID.
+    service = (getattr(entity, "Service", None) or "").casefold()
+    if (vid, pid) == ("04E8", "6860") and pnp == "wpd" and service == "wudfwpdmtp":
+        return "Android file transfer"
+    # Names, classes and bindings identify interfaces and are never exposed.
     if _BOOT.search(name) or (vid, pid) == ("18D1", "4EE0"):
         return "Android Fastboot"
     if _ADB.search(name):
