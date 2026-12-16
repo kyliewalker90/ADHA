@@ -247,9 +247,9 @@ def _google_usb_devices(ids, known):
                _usb_parent(d.serial).casefold() == instance.casefold()) for d in known):
             continue
         seen.add(serial.casefold())
-        state = "USB connected · File Transfer not detected"
+        state = "USB connected Â· File Transfer not detected"
         if pid == "4EE7":
-            state = "USB connected · ADB interface · No File Transfer"
+            state = "USB connected Â· ADB interface Â· No File Transfer"
         yield Device("usb", "Google USB device", "", "Google", "", serial,
                      "unknown", vid, pid, "", state)
 
@@ -268,25 +268,39 @@ def _usb_parent(instance):
     return ""
 
 
+class WindowsPnP:
+    """Read ordinary values while the calling thread owns its COM apartment."""
+    def Win32_PnPEntity(self):
+        import pythoncom
+        initialized = False
+        try:
+            pythoncom.CoInitializeEx(pythoncom.COINIT_APARTMENTTHREADED)
+            initialized = True
+        except pythoncom.com_error as error:
+            if error.hresult != -2147417850:  # RPC_E_CHANGED_MODE: already MTA
+                raise
+        try:
+            return self._snapshot()
+        finally:
+            if initialized:
+                pythoncom.CoUninitialize()
+
+    @staticmethod
+    def _snapshot():
+        from types import SimpleNamespace
+        from win32com.client import GetObject
+        fields = "Name DeviceID PNPClass Present Service Status ConfigManagerErrorCode".split()
+        service = GetObject("winmgmts:root/cimv2")
+        rows = service.ExecQuery("SELECT " + ", ".join(fields) + " FROM Win32_PnPEntity")
+        return [SimpleNamespace(**{field: row.Properties_(field).Value for field in fields})
+                for row in rows]
+
+
 def _wmi_special_modes() -> list[Device]:
     if os.name != "nt":
         return []
-    try:
-        import pythoncom
-        import wmi
-    except ImportError:
-        return []
-    found: list[Device] = []
-    try:
-        pythoncom.CoInitialize()
-        try:
-            return _windows_devices(wmi.WMI())
-        finally:
-            pythoncom.CoUninitialize()
-    except Exception:
-        import logging
-        logging.exception("Windows device scan failed")
-        return []
+    return _windows_devices(WindowsPnP())
+
 
 def _windows_devices(client):
     found = []
@@ -383,12 +397,12 @@ def classify_drivers(pnputil_text: str, driverquery_text: str) -> list[Driver]:
             Driver(
                 id=driver_id,
                 name=name,
-                version=version if present and not generic else ("—" if not present else "inbox"),
-                provider="ADHA Local" if marker else ("Detected" if present else "—"),
-                date="—",
+                version=version if present and not generic else ("â€”" if not present else "inbox"),
+                provider="ADHA Local" if marker else ("Detected" if present else "â€”"),
+                date="â€”",
                 signature="invalid" if generic else ("signed" if present else "na"),
                 status="conflict" if generic else ("installed" if present else "missing"),
-                inf=marker or "—",
+                inf=marker or "â€”",
                 binding="USB Serial Device (usbser.sys)" if generic else (name if present else "Not present"),
             )
         )
@@ -436,7 +450,7 @@ def _mark_platform_tools(drivers: list[Driver]) -> None:
             driver.signature = "na"
             code, output = run_cmd([found, "version" if binary == "adb" else "--version"])
             driver.status = "installed" if code == 0 else "conflict"
-            driver.version = _version_token(output) if code == 0 else "—"
+            driver.version = _version_token(output) if code == 0 else "â€”"
             driver.binding = found
             driver.inf = "udev"
 

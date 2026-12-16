@@ -14,7 +14,8 @@ class SupportTests(unittest.TestCase):
             station = Station()
             station.devices.append(Device("mtp","Pixel","","","","SERIAL123","","18d1","",""))
             logs.add("connection","SERIAL123 connected")
-            logs.add("error","password=private")
+            with self.assertLogs(level="ERROR"):
+                logs.add("error","password=private")
             (root/"application.log").write_text("SERIAL123")
             (root/"private.adhaenc").write_bytes(b"private")
             dest = root/"support.zip"

@@ -5,7 +5,7 @@ import sys
 from adha_pro.ui.app import AuditorWindow
 from adha_pro.core import portable, apps
 from adha_pro.diagnostics.support import export_support
-import wmi, pythoncom
+import pythoncom, win32com.client
 root = tkinter.Tk()
 root.withdraw()
 root.update()
