@@ -34,25 +34,41 @@ class Setup : Form {
    if(start.Text=="Close"){Close();return;}
    busy=true;start.Enabled=false;bar.Style=ProgressBarStyle.Marquee;
    try {await Task.Run((Action)Install);status.Text="Installation complete. Open ADHA Pro 1.6 from the Start menu.";bar.Value=100;}
-   catch(Exception ex){status.Text="Setup stopped. "+ex.Message+"\r\nLog: "+log;try{File.AppendAllText(log,ex.ToString());}catch{}}
+   catch(Exception ex){status.Text="Setup stopped. "+ex.Message+"\r\nLog: "+log;try{AppendLog(ex.ToString());}catch{}}
    finally{busy=false;start.Enabled=true;start.Text="Close";bar.Style=ProgressBarStyle.Blocks;}
   };
  }
- void Step(string text){Invoke(new Action(()=>status.Text=text)); File.AppendAllText(log,"\r\n"+text+"\r\n");}
+ static void AppendLog(string text){
+  // A log viewer or a copy operation can briefly deny write sharing.
+  for(int attempt=0;;attempt++){
+   try{File.AppendAllText(log,text);return;}
+   catch(IOException ex){
+    int code=ex.HResult & 0xffff;
+    if(code!=32 && code!=33)throw;
+    if(attempt==3){
+     // Keep diagnostics without blocking installation on a long-lived reader.
+     File.AppendAllText(log+".pending",text);
+     return;
+    }
+    System.Threading.Thread.Sleep(50 << attempt);
+   }
+  }
+ }
+ void Step(string text){Invoke(new Action(()=>status.Text=text)); AppendLog("\r\n"+text+"\r\n");}
  static string Q(string p){return "\""+p+"\"";}
  static void Run(string exe,string args,string dir){
   var psi=new ProcessStartInfo(exe,args){UseShellExecute=false,CreateNoWindow=true,WorkingDirectory=dir,RedirectStandardOutput=true,RedirectStandardError=true};
   psi.EnvironmentVariables.Remove("PYTHONPATH");psi.EnvironmentVariables.Remove("PYTHONHOME");
-  File.AppendAllText(log,"\r\nStarting: "+exe+" "+args+" | cwd="+dir+"\r\n");
+  AppendLog("\r\nStarting: "+exe+" "+args+" | cwd="+dir+"\r\n");
   if(!File.Exists(exe))throw new FileNotFoundException("Required executable was not found",exe);
   try {
   using(var p=Process.Start(psi)){
    var a=p.StandardOutput.ReadToEndAsync();var b=p.StandardError.ReadToEndAsync();
-   p.WaitForExit(); File.AppendAllText(log,a.Result+b.Result);
+   p.WaitForExit(); AppendLog(a.Result+b.Result);
    if(p.ExitCode!=0)throw new Exception(Path.GetFileName(exe)+" returned "+p.ExitCode+". See setup log.");
   }
   } catch(System.ComponentModel.Win32Exception ex) {
-   File.AppendAllText(log,"Process launch failed: "+exe+" | NativeErrorCode="+ex.NativeErrorCode+" | "+ex+"\r\n");
+   AppendLog("Process launch failed: "+exe+" | NativeErrorCode="+ex.NativeErrorCode+" | "+ex+"\r\n");
    throw new IOException("Windows blocked launching "+Path.GetFileName(exe)+" (error "+ex.NativeErrorCode+"). Check the setup log for the full path and Windows security policy.",ex);
   }
  }
@@ -76,7 +92,7 @@ class Setup : Form {
     }catch(WebException e){
      if(attempt==3 || (e.Status!=WebExceptionStatus.NameResolutionFailure &&
        e.Status!=WebExceptionStatus.Timeout && e.Status!=WebExceptionStatus.ConnectFailure))throw;
-     File.AppendAllText(log,"Retrying platform tools download: "+e.Status+"\r\n");
+     AppendLog("Retrying platform tools download: "+e.Status+"\r\n");
      System.Threading.Thread.Sleep(2000*attempt);
     }
    }
@@ -150,7 +166,7 @@ class Setup : Form {
      throw new IOException("Failed to register the new installation.");
    });
   }catch{
-   try{Directory.Delete(dir,true);}catch(Exception e){File.AppendAllText(log,"Cleanup failed: "+e.Message+"\r\n");}
+   try{Directory.Delete(dir,true);}catch(Exception e){AppendLog("Cleanup failed: "+e.Message+"\r\n");}
    throw;
   }
  }
@@ -164,6 +180,12 @@ class Setup : Form {
    log=Path.Combine(dir,"test.log");
    Run(Path.Combine(dir,@"runtime\python.exe"),"-E -s -X utf8 -m adha_pro --version",dir);
    if(!File.ReadAllText(log).Contains("ADHA Pro 1.6.5"))return 3;
+   using(var reader=File.Open(log,FileMode.Open,FileAccess.Read,FileShare.Read)){
+    Run(Path.Combine(dir,@"runtime\python.exe"),"-E -s -X utf8 -m adha_pro --version",dir);
+    if(!File.ReadAllText(log+".pending").Contains("ADHA Pro 1.6.5"))return 7;
+   }
+   AppendLog("logging resumed");
+   if(!File.ReadAllText(log).EndsWith("logging resumed"))return 8;
    File.WriteAllText(link,"previous");
    using(var k=Registry.CurrentUser.CreateSubKey(key))k.SetValue("InstallLocation","previous");
    try{Activate(dir,key,link,delegate{throw new InvalidOperationException("rollback test");});return 4;}
