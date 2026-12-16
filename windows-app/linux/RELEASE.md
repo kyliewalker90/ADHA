@@ -1,11 +1,11 @@
-# ADHA Pro 1.6.5
+# ADHA Pro 1.7.0
 
 Ubuntu/Debian amd64 desktop utility. Ubuntu 24.04 is the CI target; other distributions are not yet validated.
 
 ## Install
 Download the Debian artifact from the successful pull request workflow, extract it and run:
 ```
-sudo apt install ./adha-pro_1.6.5_amd64.deb
+sudo apt install ./adha-pro_1.7.0_amd64.deb
 adha-pro
 ```
 Do not run the GUI as root. Reconnect USB after installation.
@@ -20,7 +20,7 @@ Encrypted archives use AES-256-GCM records and scrypt with a random salt. Choose
 - CI package build, installed diagnostics, GUI pages, encryption tests, reinstall and removal.
 - Physical Pixel: MTP without debugging, file upload/download, storage browsing, encrypted backup, verify, restore, wrong password, cancellation and unplug during transfer.
 - Physical second Android vendor and ADB/Fastboot mode transitions.
-- Upgrade from 1.6.0 preserving local backups and logs.
+- Upgrade from 1.6.5 preserving local backups and logs.
 - Confirm non-root operation and desktop mounting on supported environments.
 - Review destructive legacy service tools; do not test on a phone containing irreplaceable data.
 - Independent security review before making strong security assurances.
@@ -29,7 +29,7 @@ Encrypted archives use AES-256-GCM records and scrypt with a random salt. Choose
 Run adha-pro --diagnostics and lsusb. Redact serial numbers and personal paths before sharing logs. Remove using sudo apt remove adha-pro; user data is not intentionally deleted.
 
 ## Transfer recovery and support
-Downloads to local filesystems supporting hard links can be paused and resumed from Transfers. Reconnect and mount the same device first. Partial files are plaintext; do not share them. Uploads are not resumable. The support center exports a ZIP with best-effort redaction; review before submitting. Run `adha-pro --support /path/to/support.zip` for command-line export.
+Downloads to local filesystems supporting hard links can be paused and resumed from Transfers. Reconnect and mount the same device first. Partial files are plaintext; do not share them. Uploads can resume only on compatible path-backed filesystems. Native MTP and other unsupported destinations use one-shot uploads. The support center exports a ZIP with best-effort redaction; review before submitting. Run `adha-pro --support /path/to/support.zip` for command-line export.
 
 ## Release gate
 Do not label this build stable until physical-device acceptance and upgrade checks are recorded. CI success alone does not establish MTP compatibility. Verify the downloaded package using the accompanying SHA256SUMS from the artifact (run from its extraction directory; the listed path may need adjustment). No automatic destructive recovery or device flashing is performed.

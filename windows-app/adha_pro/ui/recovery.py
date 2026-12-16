@@ -1,10 +1,11 @@
 """Presentation components for the desktop recovery workflow."""
 from pathlib import Path
+import tempfile
 from tkinter import filedialog, messagebox, simpledialog
 
 import customtkinter as ctk
 
-from adha_pro.core import recovery
+from adha_pro.core import recovery, rehearsal
 from adha_pro.core.storage import FOLDERS
 
 PANEL = ("#ffffff", "#152338")
@@ -47,6 +48,46 @@ def launch_preview(app, archive=None, folders=FOLDERS, destination=None):
     app._storage_job("Restore preview", lambda: recovery.preview(
         archive, password, target, folders, app._cancel_transfer.is_set,
         app._bytes_progress, app._job_phase), on_success=lambda result: PreviewWindow(app, result))
+
+
+def launch_rehearsal(app, archive=None, folders=FOLDERS, parent=None):
+    title = "Restore rehearsal"
+    owner = parent or app
+    if app._storage_busy:
+        messagebox.showinfo(title, "Wait for the current transfer to finish.", parent=owner)
+        return
+    if not archive:
+        archive = filedialog.askopenfilename(
+            title="Choose an encrypted backup", initialdir=str(app.services.backup_dir),
+            filetypes=[("ADHA encrypted backup", "*.adhaenc")], parent=owner)
+    if not archive:
+        return
+    scratch = tempfile.gettempdir()
+    warning = (
+        "No phone or existing destination folder will be changed. To prove the restore works, "
+        f"ADHA will write decrypted copies to a new temporary folder inside:\n{scratch}\n\n"
+        "ADHA removes the folder afterward, but this is not secure erasure. A crash or interruption "
+        "of the app itself can leave plaintext behind. Use this only on a trusted computer.\n\n"
+        "Run the rehearsal?"
+    )
+    if not messagebox.askyesno(title, warning, parent=owner):
+        return
+    password = simpledialog.askstring(title, "Enter the backup password.", show="*", parent=owner)
+    if not password:
+        return
+
+    def run():
+        receipt = rehearsal.rehearse(
+            archive, password, folders=folders, scratch_parent=scratch,
+            cancelled=app._cancel_transfer.is_set, bytes_progress=app._bytes_progress,
+            phase=app._job_phase)
+        if not receipt.files:
+            return "No files to rehearse in the selected backup folders."
+        noun = "file" if receipt.files == 1 else "files"
+        return (f"Trial-restored and verified {receipt.files:,} {noun} "
+                f"({capacity(receipt.bytes)}). Temporary files removed.")
+
+    app._storage_job(title, run)
 
 
 class PreviewWindow(ctk.CTkToplevel):
@@ -97,6 +138,8 @@ class PreviewWindow(ctk.CTkToplevel):
             self.status_filter.pack(side="left", padx=(10, 0))
         ctk.CTkButton(filters, text="Compare folder…", width=125, command=self.compare).pack(
             side="right", padx=(10, 0))
+        ctk.CTkButton(filters, text="Rehearse…", width=96, command=self.rehearse).pack(
+            side="right", padx=(10, 0))
 
         hint = ("Only missing files can be restored here. For a different version, compare an empty folder."
                 if plan.destination else "Choose a folder to see what is missing. Nothing has been written.")
@@ -121,6 +164,9 @@ class PreviewWindow(ctk.CTkToplevel):
             self.restore.pack(side="right", padx=12, pady=10)
         self.filter()
         self.after(100, self.lift)
+
+    def rehearse(self):
+        launch_rehearsal(self.app, self.plan.archive, self.plan.folders, parent=self)
 
     def compare(self):
         folder = filedialog.askdirectory(title="Choose a folder to compare", parent=self)

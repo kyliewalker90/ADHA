@@ -31,7 +31,9 @@ class Services:
         self.data_dir = data_dir
         self.logs = LogStore(data_dir / "adha.sqlite")
         from adha_pro.core.jobs import Jobs
+        from adha_pro.core.batch import BatchJobs
         self.jobs = Jobs(data_dir / "transfers.sqlite")
+        self.batches = BatchJobs(data_dir / "batches.sqlite")
         self.repository = data_dir / "driver-repository"
         self.tools_dir = data_dir / "tools"
         self.backup_dir = data_dir / "backups"
@@ -286,8 +288,8 @@ class AuditorWindow(ctk.CTk):
         strip.grid(row=2, column=0, sticky="ew", pady=(8, 0))
         self._job_label = ctk.CTkLabel(strip, text=title)
         self._job_label.pack(side="left", padx=14, pady=10)
-        if title in {"Upload", "Download", "Encrypted backup", "Encrypted restore", "Verify backup", "Restore preview"}:
-            cancel = ctk.CTkButton(strip, width=96, text="Pause" if title == "Download" else "Cancel",
+        if title in {"Upload", "Download", "Batch download", "Encrypted backup", "Encrypted restore", "Verify backup", "Restore preview", "Restore rehearsal"}:
+            cancel = ctk.CTkButton(strip, width=96, text="Pause" if title in {"Download", "Batch download"} else "Cancel",
                                    command=self._cancel_transfer.set)
             cancel.pack(side="right", padx=12)
         self._job_bar = ctk.CTkProgressBar(strip, progress_color="#32bb9a")
@@ -296,7 +298,7 @@ class AuditorWindow(ctk.CTk):
 
         def work():
             result = None
-            private = title in {"Restore preview", "Encrypted restore", "Encrypted backup", "Verify backup"}
+            private = title in {"Restore preview", "Encrypted restore", "Encrypted backup", "Verify backup", "Restore rehearsal", "Batch download", "Download", "Upload"}
             try:
                 result = job()
                 ok = True
@@ -309,6 +311,14 @@ class AuditorWindow(ctk.CTk):
                     logging.exception("Storage operation failed: %s", title)
                 elif note == "MAC check failed":
                     note = "Wrong password or damaged backup. Check the password and try again."
+                if title in {"Upload", "Download", "Batch download"} and isinstance(exc, OSError):
+                    from adha_pro.core.transfer_checks import classify_error
+                    failure = classify_error(exc)
+                    if title == "Upload" and failure.code == "cancelled":
+                        note = ("Upload stopped. Reselect the same file and destination to resume on "
+                                "compatible storage; otherwise the copy starts over.")
+                    else:
+                        note = failure.note
 
             def done():
                 self._storage_busy = False
@@ -336,7 +346,11 @@ class AuditorWindow(ctk.CTk):
         rate = done / max(now - self._transfer_started, 0.01)
         eta = max(total - done, 0) / max(rate, 1)
         summary = f"{100*done/max(total,1):.1f}% • {rate/1048576:.1f} MiB/s • ETA {eta:.0f}s"
-        self.after(0, lambda: self.title("ADHA Pro — " + summary))
+        def display():
+            if self._storage_busy and self._job_bar.winfo_exists():
+                self._job_bar.set(min(1, done / max(total, 1)))
+                self.title("ADHA Pro — " + summary)
+        self.after(0, display)
 
     def _transfer_progress(self, text):
         self.after(0, lambda: self._title.configure(text_color=("#176b59", "#5eead4")))
@@ -352,6 +366,11 @@ class AuditorWindow(ctk.CTk):
             messagebox.showinfo("Download", "Another operation is running.")
             return
         try:
+            from adha_pro.core.transfer_checks import preflight
+            check = preflight(Path(destination).parent, [(Path(destination), 0)],
+                              active_targets=self._active_transfer_targets(include_legacy=False))
+            if check.conflicts:
+                raise ValueError(" ".join(check.conflicts))
             job_id = self.services.jobs.enqueue(source,destination)
         except Exception as exc:
             messagebox.showerror("Download",str(exc))
@@ -371,7 +390,28 @@ class AuditorWindow(ctk.CTk):
         self._storage_job("Download",run)
 
     def _transfers(self):
-        ctk.CTkLabel(self._host,text="Download history & recovery",font=ctk.CTkFont(size=22,weight="bold")).pack(anchor="w")
+        from adha_pro.ui.recovery import capacity
+        ctk.CTkLabel(self._host, text="Transfer queue & recovery",
+                     font=ctk.CTkFont(size=22, weight="bold")).pack(anchor="w")
+        for batch in self.services.batches.recent():
+            row = ctk.CTkFrame(self._host)
+            row.pack(fill="x", pady=4)
+            details = (f"Batch #{batch['id']} · {batch['state'].replace('_',' ').upper()} · "
+                       f"{batch['completed']}/{batch['total']} verified · {batch['failed']} failed")
+            ctk.CTkLabel(row, text=details).pack(anchor="w", padx=10)
+            ctk.CTkLabel(row, text=f"{capacity(batch['completed_bytes'])} / {capacity(batch['total_bytes'])} verified",
+                         wraplength=700).pack(anchor="w", padx=10)
+            ctk.CTkLabel(row, text=batch["destination"], wraplength=700).pack(anchor="w", padx=10)
+            actions = ctk.CTkFrame(row, fg_color="transparent")
+            actions.pack(anchor="w", padx=10, pady=(0, 6))
+            ctk.CTkButton(actions, text="Review files", width=110,
+                          command=lambda b=batch: self._batch_details(b)).pack(side="left")
+            if batch["state"] not in {"completed", "running"}:
+                ctk.CTkButton(actions, text="Reconnect / resume", width=145,
+                              command=lambda b=batch: self._run_batch(b["id"])).pack(side="left", padx=8)
+        ctk.CTkLabel(self._host, text="Reconnect and unlock the original device before resuming a batch.",
+                     wraplength=700).pack(anchor="w", pady=6)
+        ctk.CTkLabel(self._host, text="Single-file download history", font=ctk.CTkFont(size=17, weight="bold")).pack(anchor="w", pady=(12, 0))
         ctk.CTkLabel(self._host,text="Reconnect and mount your phone before retrying. Existing partial data is verified.",wraplength=760).pack(anchor="w",pady=8)
         ctk.CTkButton(self._host,text="Refresh",command=lambda:self.show("Transfers")).pack(anchor="w",pady=6)
         if self._storage_busy:
@@ -386,9 +426,100 @@ class AuditorWindow(ctk.CTk):
             if job["state"] not in {"completed","running"}:
                 ctk.CTkButton(row,text="Resume / retry",command=lambda j=job:self._start_download(j["source"],Path(j["destination"]))).pack(anchor="w",padx=10,pady=6)
 
+    def _active_transfer_targets(self, include_legacy=True):
+        for batch in self.services.batches.recent():
+            if batch["state"] != "completed":
+                for item in self.services.batches.entries(batch["id"]):
+                    if item["state"] != "completed":
+                        yield Path(batch["destination"]) / item["relative"]
+        if include_legacy:
+            for job in self.services.jobs.recent():
+                if job["state"] != "completed":
+                    yield Path(job["destination"])
+
+    def _batch_details(self, batch):
+        from adha_pro.core.transfer_checks import preflight, format_preflight
+        from adha_pro.ui.recovery import capacity
+        window = ctk.CTkToplevel(self)
+        window.title(f"Transfer batch #{batch['id']}")
+        window.geometry("690x510")
+        window.transient(self)
+        body = ctk.CTkScrollableFrame(window)
+        body.pack(fill="both", expand=True, padx=12, pady=12)
+        items = self.services.batches.entries(batch["id"])
+        pending = [(item["relative"], item["size"]) for item in items if item["state"] != "completed"]
+        if pending:
+            check = preflight(Path(batch["destination"]), pending)
+            ctk.CTkLabel(body, text="Before crediting staged data: " + format_preflight(check),
+                         wraplength=560, justify="left").pack(anchor="w", padx=8, pady=(0, 6))
+        for item in items:
+            row = ctk.CTkFrame(body)
+            row.pack(fill="x", pady=3)
+            checkpoint = f"{capacity(item['bytes_done'])} / {capacity(item['size'])}"
+            label = f"{item['relative']} · {item['state']}\n{checkpoint}"
+            ctk.CTkLabel(row, text=label, wraplength=455,
+                         justify="left").pack(side="left", padx=8)
+            if item["state"] not in {"completed", "running"}:
+                ctk.CTkButton(row, text="Retry this file", width=105,
+                              command=lambda i=item["id"]: (window.destroy(), self._run_batch(batch["id"], i))).pack(side="right", padx=8)
+            if item["note"]:
+                ctk.CTkLabel(body, text=item["note"], wraplength=560, justify="left").pack(anchor="w", padx=12)
+
+    def _run_batch(self, batch_id, item_id=None):
+        # Resolve the stored folder (including its exact device and subfolder),
+        # not whatever folder the user happens to be browsing now.
+        self._storage_job("Batch download", lambda: self.services.batches.run(
+            batch_id, None, self._bytes_progress, self._cancel_transfer.is_set, item_id=item_id))
+
+    def _select_batch(self, source, files):
+        window = ctk.CTkToplevel(self)
+        window.title("Select files to queue")
+        window.geometry("650x490")
+        window.transient(self)
+        body = ctk.CTkScrollableFrame(window)
+        body.pack(fill="both", expand=True, padx=12, pady=12)
+        ctk.CTkLabel(body, text="Select files from this folder. You can resume the batch from Transfers.").pack(anchor="w")
+        choices = []
+        for file in files:
+            selected = ctk.BooleanVar(value=False)
+            ctk.CTkCheckBox(body, text=file.name, variable=selected).pack(anchor="w", pady=2)
+            choices.append((file, selected))
+
+        def queue():
+            chosen = [file for file, selected in choices if selected.get()]
+            if not chosen:
+                messagebox.showinfo("Batch download", "Select at least one file.", parent=window)
+                return
+            folder = filedialog.askdirectory(title="Choose a destination for this batch", parent=window)
+            if folder:
+                window.destroy()
+                self._queue_batch(source, chosen, Path(folder))
+
+        def select_all():
+            for _, value in choices:
+                value.set(True)
+
+        ctk.CTkButton(window, text="Select all", command=select_all).pack(side="left", padx=12, pady=10)
+        ctk.CTkButton(window, text="Check and queue…", command=queue).pack(side="right", padx=12, pady=10)
+
+    def _queue_batch(self, source, files, destination):
+        from adha_pro.core.transfer_checks import preflight, format_preflight
+        files = tuple(files)
+        def work():
+            self._job_phase("Checking destination and fingerprinting source files…")
+            checked = preflight(destination, [(destination / f.name, f.stat().st_size) for f in files],
+                                active_targets=tuple(self._active_transfer_targets()))
+            summary = format_preflight(checked)
+            if checked.conflicts or checked.enough_space is False:
+                raise ValueError(summary)
+            batch_id = self.services.batches.enqueue(source, [Path(f.name) for f in files], destination,
+                                                       cancelled=self._cancel_transfer.is_set)
+            return f"Batch #{batch_id} queued. Open Transfers to start or resume.\n\n{summary}"
+        self._storage_job("Batch download", work)
+
     def _files(self):
-        from adha_pro.core.storage import mounts, copy_new
-        from adha_pro.core.resume import download as resume_download
+        from adha_pro.core.storage import mounts
+        from adha_pro.core.upload import upload as stage_upload
         ctk.CTkLabel(self._host, text="Shared storage · MTP", font=ctk.CTkFont(size=20, weight="bold")).pack(anchor="w")
         ctk.CTkLabel(self._host, text="Unlock the phone, select File Transfer, then select its internal storage.").pack(anchor="w", pady=6)
         for mount in mounts():
@@ -413,14 +544,26 @@ class AuditorWindow(ctk.CTk):
         def upload():
             p = filedialog.askopenfilename()
             if p:
-                self._storage_job("Upload", lambda: copy_new(Path(p), current / Path(p).name, self._bytes_progress, self._cancel_transfer.is_set) or "File copied and verified")
-        ctk.CTkButton(self._host, text="Upload file", command=upload).pack(anchor="w", pady=6)
+                def work():
+                    stage_upload(Path(p), current / Path(p).name, self._bytes_progress, self._cancel_transfer.is_set)
+                    return "File copied and verified."
+                self._storage_job("Upload", work)
+        ctk.CTkButton(self._host, text="Upload file…", command=upload).pack(anchor="w", pady=6)
+        ctk.CTkLabel(self._host, text="To resume a paused upload, select the same source and destination. "
+                    "Unsupported devices copy in one pass.", wraplength=700, justify="left").pack(anchor="w")
         def download(p):
             dest = filedialog.askdirectory(title="Save file to")
             if dest:
                 self._start_download(p, Path(dest)/p.name)
         try:
-            for p in sorted(current.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower())):
+            visible = (p for p in current.iterdir() if not p.name.startswith((".adha-upload-", ".adha-batch-"))
+                       and not p.name.endswith(".adha-part"))
+            contents = sorted(visible, key=lambda p: (not p.is_dir(), p.name.lower()))
+            files = [p for p in contents if not p.is_symlink() and p.is_file()]
+            if files:
+                ctk.CTkButton(self._host, text="Queue multiple files…",
+                              command=lambda: self._select_batch(current, files)).pack(anchor="w", pady=6)
+            for p in contents:
                 if p.is_symlink():
                     continue
                 ctk.CTkButton(self._host, text=("Folder  " if p.is_dir() else "File  ") + p.name, anchor="w", fg_color=("#dce5ef","#19283e"), text_color=("#17283e","#e2e8f0"), command=(lambda p=p: navigate(p)) if p.is_dir() else (lambda p=p: download(p))).pack(fill="x", pady=2)
@@ -431,7 +574,7 @@ class AuditorWindow(ctk.CTk):
         from adha_pro.core import encrypted_backup
         from adha_pro.core.storage import backup, restore, FOLDERS
         from datetime import datetime
-        from adha_pro.ui.recovery import panel, launch_preview, MUTED, ACTION, HOVER, capacity
+        from adha_pro.ui.recovery import panel, launch_preview, launch_rehearsal, MUTED, ACTION, HOVER, capacity
         root = self._storage_root
         hero = panel(self._host)
         hero.pack(fill="x", pady=(0, 12))
@@ -446,6 +589,8 @@ class AuditorWindow(ctk.CTk):
         ctk.CTkButton(actions, text="Select storage…", height=38, command=self._choose_storage).pack(
             side="left", padx=10)
         ctk.CTkButton(actions, text="Local folder…", height=38, command=self._local_folder).pack(side="left")
+        ctk.CTkButton(actions, text="Rehearse restore…", height=38,
+                      command=lambda: launch_rehearsal(self)).pack(side="left", padx=(10, 0))
         target = f"Comparing with {root}" if root is not None else "Browse without a phone or select a destination to compare."
         ctk.CTkLabel(hero, text=target, text_color=MUTED, wraplength=590, justify="left").pack(
             anchor="w", padx=20, pady=(0, 14))
