@@ -62,10 +62,22 @@ def evaluate_workflows(
         sample_text, age,
     )
 
-    tool_ready = bool(station.env.platform_tools_installed and station.env.adb_responds)
+    environment = getattr(station, "env", None)
+    tool_ready = bool(
+        environment is not None
+        and environment.platform_tools_installed
+        and environment.adb_responds
+    )
     development_checks = [
-        ("ADB executable responds", "verified" if tool_ready else "blocked"),
-        ("JDK available", "verified" if station.env.java_installed else "blocked"),
+        (
+            "ADB executable responds",
+            "verified" if tool_ready else "blocked" if environment is not None else "unknown",
+        ),
+        (
+            "JDK available",
+            "verified" if environment and environment.java_installed
+            else "blocked" if environment is not None else "unknown",
+        ),
     ]
     development = WorkflowReadiness(
         "Development", _status(development_checks), tuple(development_checks),
@@ -83,9 +95,16 @@ def evaluate_workflows(
         sample_text, age,
     )
 
-    service_checks = [
-        ("service-mode workflow", "verified" if service_mode_verified else "unknown"),
-    ]
+    service_mode_observed = any(
+        getattr(device, "mode", None) in {"edl", "mtk-preloader"}
+        for device in getattr(station, "devices", ())
+    )
+    service_state = (
+        "verified" if service_mode_observed and service_mode_verified
+        else "blocked" if service_mode_observed
+        else "unknown"
+    )
+    service_checks = [("service-mode workflow", service_state)]
     service_mode = WorkflowReadiness(
         "Service mode", _status(service_checks), tuple(service_checks),
         ("Readiness does not assert firmware compatibility or flashing safety.",),

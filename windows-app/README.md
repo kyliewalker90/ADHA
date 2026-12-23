@@ -49,7 +49,17 @@ Google USB devices can appear before File Transfer when Windows exposes a USB no
 
 Setup downloads Android platform-tools from Google. In Devices, select Reboot to on the phone card. The same menu is available on ADB and Fastboot. Confirm the serial number and destination. The app checks the transport again before sending a single reboot request.
 
-Authorized Android devices can request System, Recovery, Bootloader and Fastbootd. Samsung devices offer Download mode instead of the Fastboot options. Recovery requires a working ADB session. Fastboot devices can request System, Recovery, Bootloader or Fastbootd depending on mode. Firmware support varies. USB-only, offline, unauthorized and sideload sessions cannot issue these commands. A successful request does not verify the subsequent boot.
+Authorized Android devices can request System, Recovery, Bootloader and Fastbootd. Samsung devices offer Download mode instead of the Fastboot options. Recovery requires a working ADB session. Fastboot devices can request System, Recovery, Bootloader or Fastbootd depending on mode. Firmware support varies. USB-only, offline, unauthorized and sideload sessions cannot issue these commands. ADHA can observe transport loss and reacquisition for the same device until timeout or cancellation; a command being accepted is not completion evidence, and unsupported transitions remain unverified.
+
+## Developer readiness
+
+Developer readiness inspects Android project metadata without executing Gradle scripts, compares declared SDK, Build-tools, Gradle and Android Gradle Plugin requirements against a versioned compatibility matrix, and leaves dynamic or unsupported requirements unknown. The ADB application inventory is scoped to one selected device; changing devices clears the selection. APK backup and restore do not include application data.
+
+Developer session profiles save project, SDK, JDK and Platform-tools directories only. Launch requires a user-entered command and an explicit review of its working directory, process-only environment changes and conflicts. This is not a security sandbox, and the host ADB server can still be shared.
+
+Wireless endpoints use Android's displayed Wireless debugging pairing and connection endpoints. ADHA does not scan networks, enable legacy TCP debugging, or save pairing codes. Changed device identity requires explicit confirmation; disconnecting or forgetting ADHA's local record does not revoke pairing on Android. Use Developer options → Wireless debugging → Forget this computer to revoke it on the phone.
+
+Driver, development, file-access and service-mode readiness are separate evidence-based assessments. A visible USB/MTP interface is not proof that storage can be read, and a manual hardware check is labelled as technician-reported evidence rather than a device measurement.
 
 ## Run from source
 

@@ -1,11 +1,11 @@
-# ADHA Pro 1.8.1
+# ADHA Pro 1.9.0
 
 Ubuntu/Debian amd64 desktop utility. Ubuntu 24.04 is the CI target; other distributions are not yet validated.
 
 ## Install
 Download the Debian package and SHA256SUMS from the GitHub release, verify the package checksum, and run:
 ```
-sudo apt install ./adha-pro_1.8.1_amd64.deb
+sudo apt install ./adha-pro_1.9.0_amd64.deb
 adha-pro
 ```
 Do not run the GUI as root. Reconnect USB after installation.

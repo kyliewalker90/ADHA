@@ -5,7 +5,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
 ROOT = Path(__file__).resolve().parent
@@ -18,8 +17,11 @@ def build(output):
     with tempfile.TemporaryDirectory(prefix="adha-") as path:
         stage = Path(path)
         archive = stage / "python.tar.gz"
-        with urlopen(URL, timeout=120) as source:
-            archive.write_bytes(source.read())
+        subprocess.run(
+            ["curl", "-fL", "--retry", "5", "--retry-all-errors",
+             "-o", str(archive), URL],
+            check=True,
+        )
         if hashlib.sha256(archive.read_bytes()).hexdigest() != SHA256:
             raise ValueError("Unexpected Python runtime checksum")
         with tarfile.open(archive) as tar:

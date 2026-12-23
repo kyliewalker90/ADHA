@@ -170,14 +170,14 @@ public static class SetupButton {
         $setupLog -match 'Process launch failed:') {
         throw 'The setup log is missing expected milestones or shows a process-launch failure.'
     }
-    if ($entry.DisplayVersion -ne '1.8.1') { throw 'Unexpected installed version.' }
+    if ($entry.DisplayVersion -ne '1.9.0') { throw 'Unexpected installed version.' }
     $runtime = Join-Path $dir 'runtime\python.exe'
     if (-not $setupLog.Contains("Starting: $runtime -E -s -X utf8 setup_check.py") -or
         $setupLog -match 'Win32 exception occurred releasing IUnknown|Downloading Python|Installing Python for your account') {
         throw 'Setup did not use the private runtime cleanly.'
     }
     $version = & $runtime -E -s -X utf8 -c "import sys; sys.path.insert(0, sys.argv[1]); import adha_pro; print(adha_pro.__version__)" $dir
-    if ($LASTEXITCODE -ne 0 -or $version -ne '1.8.1') { throw 'App version mismatch.' }
+    if ($LASTEXITCODE -ne 0 -or $version -ne '1.9.0') { throw 'App version mismatch.' }
     $after = foreach ($key in $pythonKeys) {
         if (Test-Path -LiteralPath $key) { (Get-Item -LiteralPath $key).GetValue('') }
     }

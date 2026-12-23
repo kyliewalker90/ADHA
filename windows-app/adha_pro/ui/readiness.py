@@ -35,7 +35,12 @@ def render_evidence_summary(app, *, compact=False):
 
     section = _card(app._host)
     _line(section, "Evidence readiness", bold=True)
-    mtk_checks = mtk_ready(app.station) if app._scan_evidence.status() == "current" else ()
+    station = getattr(app, "station", None)
+    mtk_checks = (
+        mtk_ready(station)
+        if station is not None and app._scan_evidence.status() == "current"
+        else ()
+    )
     service_mode_verified = bool(mtk_checks) and all(ok for _, ok, _ in mtk_checks)
     mtp_at = getattr(app, "_mtp_access_at", None)
     driver_at = getattr(app, "_driver_health_at", None)
@@ -48,7 +53,7 @@ def render_evidence_summary(app, *, compact=False):
     if driver_at is None or not 0 <= time.monotonic() - driver_at <= 90:
         driver_health_state = "unknown"
     assessments = evaluate_workflows(
-        app.station,
+        station,
         app._scan_evidence,
         driver_health_state=driver_health_state,
         file_access_verified=file_access_verified,

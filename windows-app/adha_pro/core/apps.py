@@ -30,6 +30,14 @@ class Application:
     apk_paths: tuple[str, ...] = ()
 
 
+def require_application_selection(application, selected_serial, current_serial):
+    if not isinstance(application, Application):
+        raise ValueError("Select an application from the inventory first.")
+    if not isinstance(selected_serial, str) or selected_serial != current_serial:
+        raise ValueError("The selected application belongs to another device. Select it again.")
+    return application
+
+
 def _validate_serial(serial: str) -> None:
     if not isinstance(serial, str) or not _ADB_SERIAL.fullmatch(serial):
         raise ValueError("Select one connected ADB device and scan again.")

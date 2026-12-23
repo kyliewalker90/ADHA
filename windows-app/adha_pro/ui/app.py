@@ -1047,6 +1047,7 @@ class AuditorWindow(ctk.CTk):
             application_details,
             backup_apk,
             list_applications,
+            require_application_selection,
             restore_apk,
         )
         from adha_pro.diagnostics.adb_recovery import (
@@ -1132,7 +1133,7 @@ class AuditorWindow(ctk.CTk):
             query.pack(fill="x", pady=(0, 6))
             app_rows = ctk.CTkScrollableFrame(inventory, height=235, fg_color="transparent")
             app_rows.pack(fill="x", expand=True)
-            selected = {"application": None}
+            selected = {"application": None, "serial": None}
             status_label = ctk.CTkLabel(inventory, text="Select a device and load its application inventory.",
                                         wraplength=760, justify="left")
             status_label.pack(anchor="w", pady=6)
@@ -1148,6 +1149,8 @@ class AuditorWindow(ctk.CTk):
                 return serial
 
             def render_rows(applications):
+                selected["application"] = None
+                selected["serial"] = None
                 for child in app_rows.winfo_children():
                     child.destroy()
                 term = query.get().casefold().strip()
@@ -1163,6 +1166,16 @@ class AuditorWindow(ctk.CTk):
                          "APK backup copies installed APK files only, not application data."
                 )
 
+            def device_changed(_value=None):
+                selected["application"] = None
+                selected["serial"] = None
+                applications.clear()
+                render_rows(applications)
+                status_label.configure(
+                    text="Device selection changed. Refresh its inventory before selecting an application."
+                )
+
+            choice.configure(command=device_changed)
             applications = []
             def refresh_apps():
                 try:
@@ -1172,6 +1185,8 @@ class AuditorWindow(ctk.CTk):
                     messagebox.showerror("Application inventory", str(exc))
                     return
                 status_label.configure(text="Reading installed package inventory…")
+                selected["application"] = None
+                selected["serial"] = None
 
                 def work():
                     nonlocal applications
@@ -1202,6 +1217,7 @@ class AuditorWindow(ctk.CTk):
                     messagebox.showerror("Application inventory", str(exc))
                     return
                 selected["application"] = application
+                selected["serial"] = serial
                 status_label.configure(text=f"Checking version and split APKs for {application.package}…")
 
                 def work():
@@ -1225,9 +1241,9 @@ class AuditorWindow(ctk.CTk):
             def backup_selected():
                 try:
                     serial = selected_device()
-                    application = selected["application"]
-                    if application is None:
-                        raise ValueError("Select an application from the inventory first.")
+                    application = require_application_selection(
+                        selected["application"], selected["serial"], serial
+                    )
                     if not messagebox.askyesno(
                         "APK backup",
                         f"Copy the installed APK files for {application.package} from {serial}? "
@@ -1962,7 +1978,47 @@ class AuditorWindow(ctk.CTk):
             output.pack(fill="both", expand=True, padx=12, pady=12)
             output.insert("1.0", json.dumps(details(), indent=2))
             output.configure(state="disabled")
+
+        def record_manual_check():
+            check_id = simpledialog.askstring(
+                "Manual hardware check", "Check identifier (for example: usb-cable)", parent=self
+            )
+            if not check_id:
+                return
+            passed = messagebox.askyesnocancel(
+                "Manual hardware check",
+                "Did the technician-observed check pass?\n\n"
+                "Yes = pass · No = fail · Cancel = leave unrecorded",
+                parent=self,
+            )
+            if passed is None:
+                return
+            notes = simpledialog.askstring(
+                "Manual hardware check", "Optional technician note", parent=self
+            )
+            try:
+                observation = self.plugins.invoke(
+                    "adha.hardware-checkup", "record_observation",
+                    check_id.strip(), "pass" if passed else "fail", notes or "",
+                )
+                self.services.logs.add(
+                    "activity",
+                    f"Recorded manual hardware observation {observation.check_id}: {observation.outcome}.",
+                )
+                messagebox.showinfo(
+                    "Manual hardware check",
+                    f"{observation.check_id}: {observation.outcome} "
+                    f"({observation.source.replace('_', ' ')}).",
+                    parent=self,
+                )
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Manual hardware check", str(exc), parent=self)
+
         ctk.CTkButton(self._host, text="View USB hardware diagnostics", command=hardware).pack(anchor="w", pady=8)
+        ctk.CTkButton(
+            self._host, text="Record technician-observed check…",
+            command=record_manual_check,
+        ).pack(anchor="w", pady=4)
         ctk.CTkButton(self._host, text="Open issue tracker", command=lambda: webbrowser.open("https://github.com/kyliewalker90/ADHA/issues")).pack(anchor="w", pady=8)
 
     def _settings(self) -> None:

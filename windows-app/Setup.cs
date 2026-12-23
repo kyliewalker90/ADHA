@@ -9,9 +9,9 @@ using Microsoft.Win32;
 using System.Threading.Tasks;
 using System.Reflection;
 [assembly: AssemblyTitle("ADHA Pro Setup")]
-[assembly: AssemblyVersion("1.8.1.0")]
+[assembly: AssemblyVersion("1.9.0.0")]
 class Setup : Form {
- const string title = "ADHA Pro 1.8";
+ const string title = "ADHA Pro 1.9";
  // Keep the 1.6 shortcut path and registry key so activation rollback also covers upgrades.
  const string shortcutName = "ADHA Pro 1.6.lnk";
  static string home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","ADHA Pro");
@@ -125,7 +125,7 @@ class Setup : Form {
    else File.Move(temp,linkPath);
    changed=true;
    using(var k=Registry.CurrentUser.CreateSubKey(key)){
-    k.SetValue("DisplayName",title); k.SetValue("DisplayVersion","1.8.1");
+    k.SetValue("DisplayName",title);     k.SetValue("DisplayVersion","1.9.0");
     k.SetValue("UninstallString",Q(setup)+" /uninstall");
     k.SetValue("InstallLocation",dir);
    }
@@ -181,10 +181,10 @@ class Setup : Form {
    Extract(dir);
    log=Path.Combine(dir,"test.log");
    Run(Path.Combine(dir,@"runtime\python.exe"),"-E -s -X utf8 -m adha_pro --version",dir);
-   if(!File.ReadAllText(log).Contains("ADHA Pro 1.8.1"))return 3;
+   if(!File.ReadAllText(log).Contains("ADHA Pro 1.9.0"))return 3;
    using(var reader=File.Open(log,FileMode.Open,FileAccess.Read,FileShare.Read)){
     Run(Path.Combine(dir,@"runtime\python.exe"),"-E -s -X utf8 -m adha_pro --version",dir);
-    if(!File.ReadAllText(log+".pending").Contains("ADHA Pro 1.8.1"))return 7;
+    if(!File.ReadAllText(log+".pending").Contains("ADHA Pro 1.9.0"))return 7;
    }
    AppendLog("logging resumed");
    if(!File.ReadAllText(log).EndsWith("logging resumed"))return 8;

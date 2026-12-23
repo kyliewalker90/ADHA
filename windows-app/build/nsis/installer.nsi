@@ -1,5 +1,5 @@
 !define PRODUCT_NAME "ADHA Pro"
-!define PRODUCT_VERSION "1.0.0"
+!define PRODUCT_VERSION "1.9.0"
 !define PY_VERSION "3.12.8"
 !define PY_MAJOR_VERSION "3.12"
 !define BITNESS "64"

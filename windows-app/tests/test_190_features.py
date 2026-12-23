@@ -11,6 +11,7 @@ from adha_pro.core.apps import (
     application_details,
     list_applications,
     parse_application_inventory,
+    require_application_selection,
 )
 from adha_pro.core.developer_sessions import (
     DeveloperProfiles,
@@ -113,6 +114,18 @@ class ProjectToolchainTests(unittest.TestCase):
 
 
 class ApplicationInventoryTests(unittest.TestCase):
+    def test_selected_package_cannot_be_reused_after_device_changes(self):
+        application = parse_application_inventory(
+            "package:/data/app/base.apk=com.example.app versionCode:1\n",
+            "package:com.example.app\n",
+        )[0]
+        self.assertIs(
+            require_application_selection(application, "DEVICE-A", "DEVICE-A"),
+            application,
+        )
+        with self.assertRaisesRegex(ValueError, "belongs to another device"):
+            require_application_selection(application, "DEVICE-A", "DEVICE-B")
+
     def test_parses_user_system_versions_and_search_safe_package_names(self):
         applications = parse_application_inventory(
             "package:/data/app/base.apk=com.example.user versionCode:14\n"
@@ -427,6 +440,29 @@ class ReadinessAndPluginTests(unittest.TestCase):
             station, ScanEvidence.success(), driver_health_state="blocked"
         )
         self.assertEqual(blocked[0].status, "blocked")
+
+    def test_missing_station_keeps_development_evidence_unknown(self):
+        assessments = evaluate_workflows(None, ScanEvidence.success())
+        development = next(item for item in assessments if item.workflow == "Development")
+        self.assertEqual(development.status, "unknown")
+
+    def test_service_mode_requires_observed_service_interface(self):
+        from adha_pro.core.models import Device
+
+        no_device = evaluate_workflows(
+            Station(), ScanEvidence.success(), service_mode_verified=True
+        )
+        service = next(item for item in no_device if item.workflow == "Service mode")
+        self.assertEqual(service.status, "unknown")
+        observed = evaluate_workflows(
+            Station(devices=[Device(
+                "mtk-preloader", "MediaTek", "", "", "", "", "", "", "", "", "accessible"
+            )]),
+            ScanEvidence.success(),
+            service_mode_verified=True,
+        )
+        service = next(item for item in observed if item.workflow == "Service mode")
+        self.assertEqual(service.status, "ready")
 
     def test_all_six_builtin_adapters_register_through_trusted_host(self):
         with tempfile.TemporaryDirectory() as temp:
