@@ -1,5 +1,8 @@
 """Serial-scoped, allowlisted Android restart operations."""
 from dataclasses import dataclass
+from pathlib import Path
+from threading import Event
+from time import monotonic, sleep
 from adha_pro.diagnostics.probes import run_cmd, platform_tool, _parse_adb, _parse_fastboot
 
 LABELS = {"system":"Android system", "recovery":"Recovery", "bootloader":"Bootloader / Fastboot",
@@ -76,3 +79,107 @@ def restart(d, route, target, run=run_cmd, resolve=platform_tool):
     if status:
         raise RuntimeError(output[:500] or "The device did not accept the reboot request.")
     return "Request sent for " + LABELS[target] + ". Check the phone screen. Some models may restart normally instead."
+
+
+@dataclass(frozen=True)
+class RebootObservation:
+    status: str
+    expected: str
+    elapsed_seconds: float
+    detail: str
+
+
+def observe_reboot(
+    route,
+    target,
+    *,
+    timeout=120,
+    interval=2,
+    cancel=None,
+    run=run_cmd,
+    resolve=platform_tool,
+    clock=monotonic,
+    wait=sleep,
+):
+    """Wait for the same serial to reappear in the requested ADB/Fastboot state."""
+    if target not in route.targets or target not in LABELS:
+        raise ValueError("The requested destination was not verified for this device.")
+    if type(timeout) not in (int, float) or not 1 <= timeout <= 600:
+        raise ValueError("Reboot timeout must be between 1 and 600 seconds.")
+    if type(interval) not in (int, float) or not 0.1 <= interval <= 5:
+        raise ValueError("Reboot polling interval must be between 0.1 and 5 seconds.")
+    if target == "download":
+        return RebootObservation(
+            "unsupported", LABELS[target], 0,
+            "Samsung Download mode cannot be verified through ADB or Fastboot; check the phone directly.",
+        )
+    expected_mode = "adb" if target in {"system", "recovery"} else "fastboot"
+    expected_state = target if target in {"recovery", "fastboot"} else (
+        "device" if target == "system" else "fastboot"
+    )
+    started = clock()
+    deadline = started + timeout
+    source_mode = "adb" if Path(route.tool).stem.casefold().startswith("adb") else "fastboot"
+    seen_transition = source_mode != expected_mode or route.state != expected_state
+    if target == "fastboot" and route.userspace == "yes":
+        seen_transition = False
+    while True:
+        now = clock()
+        elapsed = max(0.0, now - started)
+        if cancel is not None and cancel.is_set():
+            return RebootObservation(
+                "cancelled", LABELS[target], elapsed,
+                "Waiting was cancelled; the reboot request may still complete.",
+            )
+        binary = resolve(expected_mode)
+        if binary:
+            args = [str(binary), "devices", "-l"] if expected_mode == "adb" else [str(binary), "devices"]
+            status, text = run(args, timeout=8)
+            if status == 0:
+                parser = _parse_adb if expected_mode == "adb" else _parse_fastboot
+                matches = [item for item in parser(text) if item.serial == route.serial]
+                if not matches or (len(matches) == 1 and matches[0].state != expected_state):
+                    seen_transition = True
+                if len(matches) > 1:
+                    return RebootObservation(
+                        "ambiguous", LABELS[target], elapsed,
+                        "The original device serial appeared more than once; completion is unverified.",
+                    )
+                if len(matches) == 1 and matches[0].state == expected_state:
+                    if target == "fastboot":
+                        import re
+
+                        code, value = run(
+                            [str(binary), "-s", route.serial, "getvar", "is-userspace"],
+                            timeout=8,
+                        )
+                        if code or not re.search(r"is-userspace:\s*yes", value, re.IGNORECASE):
+                            if not code and re.search(r"is-userspace:\s*no", value, re.IGNORECASE):
+                                seen_transition = True
+                            if now >= deadline:
+                                return RebootObservation(
+                                    "timed_out", LABELS[target], elapsed,
+                                    "Fastboot is visible, but Fastbootd mode was not verified.",
+                                )
+                            wait(min(interval, deadline - now))
+                            continue
+                        seen_transition = True
+                    if not seen_transition:
+                        if now >= deadline:
+                            return RebootObservation(
+                                "timed_out", LABELS[target], elapsed,
+                                "The original transport never left its pre-reboot state; completion is unverified.",
+                            )
+                        wait(min(interval, deadline - now))
+                        continue
+                    return RebootObservation(
+                        "completed", LABELS[target], elapsed,
+                        f"The original device serial reappeared in {LABELS[target]}.",
+                    )
+        if now >= deadline:
+            return RebootObservation(
+                "timed_out", LABELS[target], elapsed,
+                "The original device serial did not reappear in the expected mode before the timeout; "
+                "a different connected phone cannot satisfy this request.",
+            )
+        wait(min(interval, deadline - now))

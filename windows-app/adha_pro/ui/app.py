@@ -33,8 +33,12 @@ class Services:
         self.logs = LogStore(data_dir / "adha.sqlite")
         from adha_pro.core.jobs import Jobs
         from adha_pro.core.batch import BatchJobs
+        from adha_pro.core.operation_guard import OperationTracker
+        from adha_pro.core.developer_sessions import DeveloperProfiles
         self.jobs = Jobs(data_dir / "transfers.sqlite")
         self.batches = BatchJobs(data_dir / "batches.sqlite")
+        self.operations = OperationTracker()
+        self.developer_profiles = DeveloperProfiles(data_dir / "developer-profiles.json")
         self.repository = data_dir / "driver-repository"
         self.tools_dir = data_dir / "tools"
         self.backup_dir = data_dir / "backups"
@@ -56,7 +60,14 @@ class AuditorWindow(ctk.CTk):
         self._cancel_transfer = threading.Event()
         self._storage_root = None
         self._storage_current = None
+        self._mtp_access_verified = False
+        self._mtp_access_at = None
+        self._driver_health_state = "unknown"
+        self._driver_health_at = None
         self.station = Station()
+        from adha_pro.plugins.builtins import register_builtins
+        self.plugins = register_builtins(self)
+        self._developer_processes = {}
         self._scan_evidence = ScanEvidence()
         self._doctor_workflow = "adb"
         self._scan_busy = False
@@ -79,6 +90,8 @@ class AuditorWindow(ctk.CTk):
         for name in (
             "Dashboard",
             "Developer readiness",
+            "Developer sessions",
+            "Wireless endpoints",
             "Devices",
             "Driver audit",
             "Installer",
@@ -137,6 +150,8 @@ class AuditorWindow(ctk.CTk):
         renderer = {
             "Dashboard": self._dashboard,
             "Developer readiness": self._readiness,
+            "Developer sessions": self._developer_sessions,
+            "Wireless endpoints": self._wireless_endpoints,
             "Devices": self._devices,
             "Files": self._files,
             "Transfers": self._transfers,
@@ -170,8 +185,12 @@ class AuditorWindow(ctk.CTk):
             if station is None:
                 self._scan_evidence = self._scan_evidence.with_failure()
             else:
+                previous_serials = {d.serial for d in self.station.devices if d.serial}
                 self.station = station
                 self._scan_evidence = ScanEvidence.success()
+                current_serials = {d.serial for d in station.devices if d.serial}
+                if previous_serials != current_serials and self._title.cget("text") in {"ADB", "Fastboot"}:
+                    self.show(self._title.cget("text"))
             page = self._title.cget("text")
             if page in {"Dashboard", "Devices", "Developer readiness"}:
                 # Refresh evidence without kicking the keyboard out of an open dialog.
@@ -205,6 +224,8 @@ class AuditorWindow(ctk.CTk):
         render_readiness(self)
 
     def _dashboard(self) -> None:
+        from adha_pro.ui.readiness import render_evidence_summary
+
         status = self._scan_evidence.status()
         result = evaluate(self.station) if status == "current" else None
         title = f"Host health {result.score}/100 · {result.label}" if result else "Driver health not yet confirmed"
@@ -212,6 +233,7 @@ class AuditorWindow(ctk.CTk):
         ctk.CTkLabel(self._host, text=self._scan_evidence.label(), wraplength=720).pack(anchor="w")
         ctk.CTkLabel(self._host, text="The host score does not verify a phone, firmware, or safe flashing.",
                      wraplength=720).pack(anchor="w")
+        render_evidence_summary(self, compact=True)
         ctk.CTkButton(self._host, text="Open Developer readiness",
                       command=lambda: self.show("Developer readiness")).pack(anchor="w", pady=8)
         if not result:
@@ -246,6 +268,14 @@ class AuditorWindow(ctk.CTk):
             ctk.CTkLabel(self._host, text=self._scan_evidence.label()).pack(anchor="w")
             return
         try:
+            provider_devices = self.plugins.invoke(
+                "adha.vendor-device-provider", "enumerate"
+            )
+            ctk.CTkLabel(
+                self._host,
+                text=f"Trusted native provider observations: {len(provider_devices)}",
+                text_color=("#176b59", "#5eead4"),
+            ).pack(anchor="w", pady=(2, 6))
             from adha_pro.diagnostics.device_interfaces import map_interfaces, format_interface_map
             interface_map = format_interface_map(map_interfaces(self.station))
             ctk.CTkLabel(self._host, text="Selected-device interface map",
@@ -311,6 +341,8 @@ class AuditorWindow(ctk.CTk):
         path = filedialog.askdirectory(title="Choose a local folder or mounted phone storage", initialdir=initial)
         if path:
             self._storage_root = self._storage_current = Path(path)
+            self._mtp_access_verified = False
+            self._mtp_access_at = None
             self.show(self._title.cget("text"))
 
     def _job_phase(self, text):
@@ -323,6 +355,11 @@ class AuditorWindow(ctk.CTk):
     def _storage_job(self, title, job, on_success=None):
         if self._storage_busy:
             messagebox.showinfo(title, "Another transfer is running.")
+            return
+        try:
+            operation = self.services.operations.begin(title)
+        except Exception as exc:
+            messagebox.showinfo(title, str(exc))
             return
         self._storage_busy = True
         self._cancel_transfer.clear()
@@ -365,6 +402,8 @@ class AuditorWindow(ctk.CTk):
                                 "compatible storage; otherwise the copy starts over.")
                     else:
                         note = failure.note
+            finally:
+                operation.release()
 
             def done():
                 self._storage_busy = False
@@ -605,6 +644,20 @@ class AuditorWindow(ctk.CTk):
             visible = (p for p in current.iterdir() if not p.name.startswith((".adha-upload-", ".adha-batch-"))
                        and not p.name.endswith(".adha-part"))
             contents = sorted(visible, key=lambda p: (not p.is_dir(), p.name.lower()))
+            phone_storage = not isinstance(current, Path)
+            if isinstance(current, Path):
+                from adha_pro.core.storage import mounts
+                phone_storage = any(
+                    current == mount or mount in current.parents
+                    for mount in mounts()
+                )
+            if phone_storage:
+                import time
+                self._mtp_access_verified = True
+                self._mtp_access_at = time.monotonic()
+            else:
+                self._mtp_access_verified = False
+                self._mtp_access_at = None
             files = [p for p in contents if not p.is_symlink() and p.is_file()]
             if files:
                 ctk.CTkButton(self._host, text="Queue multiple files…",
@@ -614,6 +667,8 @@ class AuditorWindow(ctk.CTk):
                     continue
                 ctk.CTkButton(self._host, text=("Folder  " if p.is_dir() else "File  ") + p.name, anchor="w", fg_color=("#dce5ef","#19283e"), text_color=("#17283e","#e2e8f0"), command=(lambda p=p: navigate(p)) if p.is_dir() else (lambda p=p: download(p))).pack(fill="x", pady=2)
         except OSError as exc:
+            self._mtp_access_verified = False
+            self._mtp_access_at = None
             ctk.CTkLabel(self._host, text=str(exc)).pack(anchor="w")
 
     def _backup(self):
@@ -872,8 +927,8 @@ class AuditorWindow(ctk.CTk):
             ).pack(anchor="w", pady=4)
 
     def _reboot_menu(self, device):
-        from adha_pro.core.reboot import inspect_device, restart, blocked, LABELS
-        if self._storage_busy:
+        from adha_pro.core.reboot import inspect_device, observe_reboot, restart, blocked, LABELS
+        if self._storage_busy or self.services.operations.busy:
             messagebox.showinfo("Reboot to", "Wait for the current transfer or backup to finish.")
             return
         reason = blocked(device)
@@ -892,13 +947,24 @@ class AuditorWindow(ctk.CTk):
         header.pack(anchor="w",padx=24,pady=(22,6))
         note = ctk.CTkLabel(dialog,text="Checking device and current mode…",wraplength=445,justify="left")
         note.pack(anchor="w",padx=24,pady=8)
+        timeout_row = ctk.CTkFrame(dialog, fg_color="transparent")
+        timeout_row.pack(fill="x", padx=24, pady=4)
+        ctk.CTkLabel(timeout_row, text="Wait for return (seconds)", width=190, anchor="w").pack(side="left")
+        timeout_entry = ctk.CTkEntry(timeout_row, width=90)
+        timeout_entry.insert(0, "120")
+        timeout_entry.pack(side="left")
         buttons = ctk.CTkFrame(dialog,fg_color="transparent")
         buttons.pack(fill="x",padx=24)
         close = ctk.CTkButton(dialog,text="Cancel",command=dialog.destroy,fg_color="#475569")
         close.pack(side="bottom",anchor="e",padx=24,pady=18)
+        operation = {"lease": None}
+        cancel_observation = threading.Event()
 
         def finish(ok, msg):
             self._storage_busy = False
+            if operation["lease"] is not None:
+                operation["lease"].release()
+                operation["lease"] = None
             self.services.logs.add("activity" if ok else "error",msg)
             if dialog.winfo_exists():
                 dialog.destroy()
@@ -906,20 +972,45 @@ class AuditorWindow(ctk.CTk):
             self.after(1800,self.scan)
 
         def choose(route, target):
-            if self._storage_busy or not messagebox.askyesno("Confirm restart",
+            if self._storage_busy or self.services.operations.busy or not messagebox.askyesno("Confirm restart",
                     f"Restart {route.model or device.name} ({route.serial}) into {LABELS[target]}?\n\nSave your work first. The USB connection will drop and you may need the phone’s buttons to return to Android.",
                     parent=dialog,default="no"):
                 return
+            try:
+                timeout = int(timeout_entry.get())
+                if not 1 <= timeout <= 600:
+                    raise ValueError
+            except ValueError:
+                messagebox.showerror("Reboot timeout", "Choose a whole number from 1 to 600 seconds.", parent=dialog)
+                return
+            try:
+                operation["lease"] = self.services.operations.begin("device-reboot", exclusive=True)
+            except Exception as exc:
+                messagebox.showinfo("Reboot to", str(exc), parent=dialog)
+                return
             self._storage_busy = True
-            dialog.protocol("WM_DELETE_WINDOW",lambda:None)
-            close.configure(state="disabled")
+            cancel_observation.clear()
+            dialog.protocol("WM_DELETE_WINDOW", cancel_observation.set)
+            timeout_entry.configure(state="disabled")
+            close.configure(text="Cancel observation", command=cancel_observation.set)
             for child in buttons.winfo_children():
                 child.destroy()
-            note.configure(text="Checking the connection and requesting "+LABELS[target]+"…")
+            note.configure(text="Checking the connection and requesting " + LABELS[target] + "…")
             def send():
                 try:
-                    msg = restart(device,route,target)
-                    self.after(0,finish,True,msg)
+                    msg = restart(device, route, target)
+                    self.after(0, lambda: note.configure(
+                        text=msg + "\n\nWaiting for the original device to return in the expected mode…"
+                    ) if dialog.winfo_exists() else None)
+                    observation = observe_reboot(
+                        route, target, timeout=timeout, interval=2, cancel=cancel_observation
+                    )
+                    full = (
+                        f"{msg}\n\n{observation.detail}\n"
+                        f"Observed after {observation.elapsed_seconds:.1f} seconds · "
+                        f"{observation.status.replace('_', ' ')}."
+                    )
+                    self.after(0, finish, observation.status == "completed", full)
                 except Exception as exc:
                     self.after(0,finish,False,str(exc))
             threading.Thread(target=send,daemon=True).start()
@@ -952,43 +1043,626 @@ class AuditorWindow(ctk.CTk):
             messagebox.showinfo("Reboot to","Select a single connected device and scan again.")
 
     def _adb(self) -> None:
+        from adha_pro.core.apps import (
+            application_details,
+            backup_apk,
+            list_applications,
+            restore_apk,
+        )
+        from adha_pro.diagnostics.adb_recovery import (
+            inspect_server,
+            reconnect_device,
+            start_server,
+            stop_server,
+        )
+        from adha_pro.diagnostics.tool_selection import resolve_tool
+
         serials = sorted({d.serial for d in self.station.devices if d.mode.lower() == "adb" and d.serial})
+        ctk.CTkLabel(
+            self._host,
+            text="ADB server controls affect every application using this host server. "
+                 "Device recovery below targets one selected serial.",
+            wraplength=760, justify="left",
+        ).pack(anchor="w", pady=6)
+        server_status = ctk.CTkLabel(self._host, text="Reading ADB server ownership and version…",
+                                     wraplength=760, justify="left")
+        server_status.pack(anchor="w", pady=4)
+
+        def resolver(name):
+            return resolve_tool(
+                name,
+                platform_tools=self.services.tools_dir / "platform-tools",
+                bundled_platform_tools=Path(__file__).resolve().parents[2] / "platform-tools",
+            )
+
+        def show_server():
+            def work():
+                evidence = inspect_server(resolver=resolver)
+                version = evidence.selected_version or "unknown"
+                text = (
+                    f"Selected ADB: {evidence.selected_path or 'unavailable'} · version {version}\n"
+                    f"Server process: {evidence.server_running if evidence.server_running is not None else 'unknown'} · "
+                    f"ownership: {evidence.ownership}\n{evidence.note}"
+                )
+                self.after(0, lambda: server_status.configure(text=text) if server_status.winfo_exists() else None)
+
+            threading.Thread(target=work, daemon=True).start()
+
+        def server_start():
+            try:
+                result = start_server(tracker=self.services.operations, resolver=resolver)
+                self.services.logs.add("activity", result.detail)
+                messagebox.showinfo("Start ADB", result.detail)
+            except Exception as exc:
+                messagebox.showerror("Start ADB", str(exc))
+            show_server()
+
+        def server_stop():
+            if not messagebox.askyesno(
+                "Stop ADB server",
+                "This stops the host-wide ADB server and can disconnect every app and device session using it. "
+                "ADHA will refuse while its own device or file operations are active. Continue?",
+                default="no",
+            ):
+                return
+            try:
+                result = stop_server(
+                    tracker=self.services.operations,
+                    acknowledge_disruption=True,
+                    resolver=resolver,
+                )
+                self.services.logs.add("activity", result.detail)
+                messagebox.showinfo("Stop ADB server", result.detail)
+            except Exception as exc:
+                messagebox.showerror("Stop ADB server", str(exc))
+            show_server()
+
+        ctk.CTkButton(self._host, text="Refresh ADB server evidence", command=show_server).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Start ADB server", command=server_start).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Stop host-wide ADB server…", command=server_stop).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Wireless endpoint manager",
+                      command=lambda: self.show("Wireless endpoints")).pack(anchor="w", pady=4)
+
         if serials:
             choice = ctk.CTkOptionMenu(self._host, values=serials)
             choice.pack(anchor="w", pady=8)
-            ctk.CTkButton(self._host,text="Reboot to…",command=lambda:self._reboot_selected("adb",choice.get())).pack(anchor="w",pady=6)
-            def apps():
-                self._run_logged(["adb", "-s", choice.get(), "shell", "pm", "list", "packages", "-3"], False)
-            def install_apk():
+            inventory = ctk.CTkFrame(self._host, fg_color="transparent")
+            inventory.pack(fill="both", expand=True, pady=8)
+            query = ctk.CTkEntry(inventory, placeholder_text="Search packages")
+            query.pack(fill="x", pady=(0, 6))
+            app_rows = ctk.CTkScrollableFrame(inventory, height=235, fg_color="transparent")
+            app_rows.pack(fill="x", expand=True)
+            selected = {"application": None}
+            status_label = ctk.CTkLabel(inventory, text="Select a device and load its application inventory.",
+                                        wraplength=760, justify="left")
+            status_label.pack(anchor="w", pady=6)
+
+            def selected_device():
                 serial = choice.get()
+                matches = [
+                    item for item in self.station.devices
+                    if item.mode == "adb" and item.serial == serial
+                ]
+                if len(matches) != 1 or matches[0].state != "device":
+                    raise ValueError("The selected ADB device is missing, ambiguous, or not authorized. Scan again.")
+                return serial
+
+            def render_rows(applications):
+                for child in app_rows.winfo_children():
+                    child.destroy()
+                term = query.get().casefold().strip()
+                shown = [item for item in applications if term in item.package.casefold()]
+                for item in shown:
+                    summary = f"{item.package} · {item.classification} · version code {item.version_code or 'unknown'}"
+                    ctk.CTkButton(
+                        app_rows, text=summary, anchor="w", height=34,
+                        command=lambda app=item: choose_app(app),
+                    ).pack(fill="x", pady=2)
+                status_label.configure(
+                    text=f"{len(shown)} of {len(applications)} applications shown. "
+                         "APK backup copies installed APK files only, not application data."
+                )
+
+            applications = []
+            def refresh_apps():
+                try:
+                    serial = selected_device()
+                    lease = self.services.operations.begin("application-inventory")
+                except Exception as exc:
+                    messagebox.showerror("Application inventory", str(exc))
+                    return
+                status_label.configure(text="Reading installed package inventory…")
+
+                def work():
+                    nonlocal applications
+                    try:
+                        applications = list_applications(serial, resolver=resolver)
+                        error = None
+                    except Exception as exc:
+                        error = str(exc)
+                    finally:
+                        lease.release()
+
+                    def done():
+                        if not app_rows.winfo_exists():
+                            return
+                        if error:
+                            status_label.configure(text=f"Inventory unavailable: {error}")
+                        else:
+                            render_rows(applications)
+                    self.after(0, done)
+
+                threading.Thread(target=work, daemon=True).start()
+
+            def choose_app(application):
+                try:
+                    serial = selected_device()
+                    lease = self.services.operations.begin("application-details")
+                except Exception as exc:
+                    messagebox.showerror("Application inventory", str(exc))
+                    return
+                selected["application"] = application
+                status_label.configure(text=f"Checking version and split APKs for {application.package}…")
+
+                def work():
+                    try:
+                        version_name, paths = application_details(
+                            serial, application.package, resolver=resolver
+                        )
+                        text = (
+                            f"Selected: {application.package} · {application.classification} · "
+                            f"version {version_name or 'unknown'} · code "
+                            f"{application.version_code or 'unknown'} · {len(paths)} APK file(s)"
+                        )
+                    except Exception as exc:
+                        text = f"Application details unavailable: {exc}"
+                    finally:
+                        lease.release()
+                    self.after(0, lambda: status_label.configure(text=text) if status_label.winfo_exists() else None)
+
+                threading.Thread(target=work, daemon=True).start()
+
+            def backup_selected():
+                try:
+                    serial = selected_device()
+                    application = selected["application"]
+                    if application is None:
+                        raise ValueError("Select an application from the inventory first.")
+                    if not messagebox.askyesno(
+                        "APK backup",
+                        f"Copy the installed APK files for {application.package} from {serial}? "
+                        "This does not back up app data.",
+                        default="no",
+                    ):
+                        return
+                    destination = filedialog.askdirectory(
+                        title="APK backup destination", initialdir=str(self.services.backup_dir)
+                    )
+                    if destination:
+                        self._storage_job(
+                            "APK backup",
+                            lambda: f"Saved {backup_apk(serial, application.package, destination, resolver=resolver)} "
+                                    "APK files (not app data)",
+                        )
+                except Exception as exc:
+                    messagebox.showerror("APK backup", str(exc))
+
+            def restore_selected():
+                try:
+                    serial = selected_device()
+                    folder = filedialog.askdirectory(title="Select an integrity-checked APK backup folder")
+                    if folder and messagebox.askyesno(
+                        "Restore application",
+                        f"Install the verified APK set on {serial}? This does not restore app data.",
+                        default="no",
+                    ):
+                        self._storage_job(
+                            "APK restore",
+                            lambda: restore_apk(serial, folder, resolver=resolver),
+                        )
+                except Exception as exc:
+                    messagebox.showerror("APK restore", str(exc))
+
+            query.bind("<KeyRelease>", lambda _event: render_rows(applications))
+            ctk.CTkButton(self._host, text="Load / refresh applications",
+                          command=refresh_apps).pack(anchor="w", pady=4)
+            ctk.CTkButton(self._host, text="Back up selected APK set…",
+                          command=backup_selected).pack(anchor="w", pady=4)
+            ctk.CTkButton(self._host, text="Restore verified APK set…",
+                          command=restore_selected).pack(anchor="w", pady=4)
+            ctk.CTkButton(self._host,text="Reboot to…",command=lambda:self._reboot_selected("adb",choice.get())).pack(anchor="w",pady=6)
+
+            def install_apk():
+                try:
+                    serial = selected_device()
+                except Exception as exc:
+                    messagebox.showerror("Install APK", str(exc))
+                    return
                 path = filedialog.askopenfilename(filetypes=[("Android APK", "*.apk")])
                 if path and messagebox.askyesno("Install APK", f"Install selected APK on {serial}?"):
                     self._run_logged(["adb", "-s", serial, "install", path], False)
-            def extract():
-                from adha_pro.core.apps import backup_apk
-                serial = choice.get()
-                package = simpledialog.askstring("APK backup", "Package name (see List user apps)")
-                if not package:
-                    return
-                dest = filedialog.askdirectory(title="APK backup destination", initialdir=str(self.services.backup_dir))
-                if dest:
-                    self._storage_job("APK backup", lambda: f"Saved {backup_apk(serial, package, dest)} APK files (not app data)")
-            def restore_apps():
-                from adha_pro.core.apps import restore_apk
-                serial = choice.get()
-                folder = filedialog.askdirectory(title="Select APK backup folder")
-                if folder and messagebox.askyesno("Restore application", f"Install APK set on {serial}?"):
-                    self._storage_job("APK restore", lambda: restore_apk(serial, folder))
-            ctk.CTkButton(self._host, text="List user apps", command=apps).pack(anchor="w", pady=4)
-            ctk.CTkButton(self._host, text="Backup APK / split APKs", command=extract).pack(anchor="w", pady=4)
-            ctk.CTkButton(self._host, text="Restore APK set", command=restore_apps).pack(anchor="w", pady=4)
-            ctk.CTkButton(self._host, text="Install APK", command=install_apk).pack(anchor="w", pady=4)
-        for label, args in (
-            ("Start ADB", ["adb", "start-server"]),
-            ("Kill server", ["adb", "kill-server"]),
-            ("Reconnect", ["adb", "reconnect"]),
+
+            ctk.CTkButton(self._host, text="Install APK…", command=install_apk).pack(anchor="w", pady=4)
+            def reconnect():
+                try:
+                    serial = selected_device()
+                    result = reconnect_device(serial, tracker=self.services.operations, resolver=resolver)
+                    self.services.logs.add("activity", result.detail)
+                    messagebox.showinfo("Reconnect device", result.detail)
+                    self.after(1800, self.scan)
+                except Exception as exc:
+                    messagebox.showerror("Reconnect device", str(exc))
+            ctk.CTkButton(self._host, text="Reconnect selected device",
+                          command=reconnect).pack(anchor="w", pady=4)
+        else:
+            ctk.CTkLabel(self._host, text="Connect and authorize an ADB device to manage installed applications.",
+                         wraplength=760).pack(anchor="w", pady=8)
+        show_server()
+
+    def _developer_sessions(self) -> None:
+        from adha_pro.core.developer_sessions import (
+            launch_session,
+            parse_command_line,
+            plan_session,
+        )
+
+        ctk.CTkLabel(
+            self._host, text="Process-scoped toolchains · no persistent PATH changes",
+            font=ctk.CTkFont(size=22, weight="bold"),
+        ).pack(anchor="w", pady=6)
+        ctk.CTkLabel(
+            self._host,
+            text="A developer session is environment selection, not a security sandbox. "
+                 "ADB server state may still be shared. Saved profiles contain directories only; "
+                 "commands from project files are never auto-run.",
+            wraplength=760, justify="left",
+        ).pack(anchor="w", pady=(0, 10))
+        form = ctk.CTkFrame(self._host, corner_radius=12)
+        form.pack(fill="x", pady=6)
+        entries = {}
+        for key, label in (
+            ("name", "Profile name"),
+            ("project_dir", "Project directory"),
+            ("sdk_dir", "Android SDK directory"),
+            ("jdk_dir", "JDK directory"),
+            ("platform_tools_dir", "Platform-tools directory"),
         ):
-            ctk.CTkButton(self._host, text=label, command=lambda a=args: self._run_logged(a, False)).pack(anchor="w", pady=4)
+            row = ctk.CTkFrame(form, fg_color="transparent")
+            row.pack(fill="x", padx=12, pady=4)
+            ctk.CTkLabel(row, text=label, width=190, anchor="w").pack(side="left")
+            entry = ctk.CTkEntry(row, placeholder_text=label)
+            entry.pack(side="left", fill="x", expand=True)
+            entries[key] = entry
+            if key != "name":
+                def browse(target=entry, caption=label):
+                    folder = filedialog.askdirectory(title=caption)
+                    if folder:
+                        target.delete(0, "end")
+                        target.insert(0, folder)
+                ctk.CTkButton(row, text="Browse…", width=90, command=browse).pack(side="left", padx=5)
+
+        command = ctk.CTkEntry(
+            form, placeholder_text='Command explicitly approved by you, e.g. "java -version"',
+        )
+        command.pack(fill="x", padx=12, pady=(8, 4))
+        profile_status = ctk.CTkLabel(form, text="Choose or save a profile.", wraplength=760, justify="left")
+        profile_status.pack(anchor="w", padx=12, pady=6)
+        profile_menu = ctk.CTkOptionMenu(form, values=["No saved profiles"])
+        profile_menu.pack(anchor="w", padx=12, pady=4)
+        profile_by_label = {}
+
+        def display_profile(profile):
+            entries["name"].delete(0, "end")
+            entries["name"].insert(0, profile.name)
+            for key, value in (
+                ("project_dir", profile.project_dir),
+                ("sdk_dir", profile.sdk_dir),
+                ("jdk_dir", profile.jdk_dir),
+                ("platform_tools_dir", profile.platform_tools_dir),
+            ):
+                entries[key].delete(0, "end")
+                if value:
+                    entries[key].insert(0, value)
+            profile_menu.set(f"{profile.name} · {profile.profile_id[:6]}")
+            profile_status.configure(text="Profile loaded. No command was loaded or launched.")
+
+        def refresh_profiles(selected_id=None):
+            try:
+                profiles = self.services.developer_profiles.list()
+                profile_by_label.clear()
+                for profile in profiles:
+                    profile_by_label[f"{profile.name} · {profile.profile_id[:6]}"] = profile
+                labels = list(profile_by_label) or ["No saved profiles"]
+                profile_menu.configure(values=labels)
+                profile_menu.set(labels[0])
+                if selected_id:
+                    match = next((p for p in profiles if p.profile_id == selected_id), None)
+                    if match:
+                        display_profile(match)
+            except Exception as exc:
+                profile_status.configure(text=f"Saved profiles unavailable: {exc}")
+
+        def load_selected(label):
+            profile = profile_by_label.get(label)
+            if profile:
+                display_profile(profile)
+
+        profile_menu.configure(command=load_selected)
+
+        def save_profile():
+            try:
+                profile = self.services.developer_profiles.save(
+                    entries["name"].get(),
+                    entries["project_dir"].get(),
+                    sdk_dir=entries["sdk_dir"].get() or None,
+                    jdk_dir=entries["jdk_dir"].get() or None,
+                    platform_tools_dir=entries["platform_tools_dir"].get() or None,
+                )
+                refresh_profiles(profile.profile_id)
+                self.services.logs.add("activity", "Saved a local developer environment profile.")
+            except Exception as exc:
+                messagebox.showerror("Developer profile", str(exc), parent=self)
+
+        def remove_profile():
+            profile = profile_by_label.get(profile_menu.get())
+            if not profile:
+                return
+            if not messagebox.askyesno(
+                "Delete developer profile", f"Delete the local profile “{profile.name}”?",
+                parent=self, default="no",
+            ):
+                return
+            try:
+                self.services.developer_profiles.delete(profile.profile_id)
+                refresh_profiles()
+                profile_status.configure(text="Profile deleted. Running processes are unchanged.")
+            except Exception as exc:
+                messagebox.showerror("Developer profile", str(exc), parent=self)
+
+        def stop_process(process_id):
+            process = self._developer_processes.pop(process_id, None)
+            if process and process.poll() is None:
+                process.terminate()
+                profile_status.configure(text="Stop requested for the selected developer process.")
+
+        def launch():
+            profile = profile_by_label.get(profile_menu.get())
+            if profile is None:
+                messagebox.showinfo("Developer session", "Save or select a profile first.", parent=self)
+                return
+            try:
+                argv = parse_command_line(command.get())
+                plan = plan_session(profile, argv)
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Developer session", str(exc), parent=self)
+                return
+            change_text = "\n".join(
+                f"{key}: {before or '(unset)'} → {after or '(unset)'}"
+                for key, before, after in plan.environment_changes
+            )
+            conflicts = "\n".join(plan.conflicts) or "No unresolved tool conflicts found."
+            review = (
+                f"Command: {plan.command_path} {' '.join(plan.argv[1:])}\n"
+                f"Working directory: {plan.working_directory}\n\n"
+                f"Process environment changes:\n{change_text}\n\n"
+                f"Tool conflicts:\n{conflicts}\n\n"
+                "This is not a security sandbox. ADB server state may be shared. "
+                "Only the command shown above will be launched; no Gradle scripts are auto-run."
+            )
+            if not messagebox.askyesno("Review developer command", review, parent=self, default="no"):
+                return
+            try:
+                process = launch_session(plan, confirm_conflicts=bool(plan.conflicts))
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Developer session", str(exc), parent=self)
+                return
+            self._developer_processes[process.pid] = process
+            stop_button.configure(
+                text=f"Stop process {process.pid}",
+                command=lambda pid=process.pid: stop_process(pid),
+            )
+            profile_status.configure(text=f"Started process {process.pid} in its selected environment.")
+            self.services.logs.add("activity", "Started a user-approved developer command.")
+
+            def read_output():
+                output = ""
+                if process.stdout:
+                    for line in process.stdout:
+                        output = (output + line)[-8000:]
+                exit_code = process.wait()
+                self._developer_processes.pop(process.pid, None)
+                shown = output.strip() or "No command output."
+                self.after(
+                    0,
+                    lambda: profile_status.configure(
+                        text=f"Process {process.pid} exited with code {exit_code}.\n{shown}"
+                    ) if profile_status.winfo_exists() else None,
+                )
+
+            threading.Thread(target=read_output, daemon=True).start()
+
+        controls = ctk.CTkFrame(form, fg_color="transparent")
+        controls.pack(anchor="w", padx=12, pady=8)
+        ctk.CTkButton(controls, text="Save environment", command=save_profile).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(controls, text="Delete profile", command=remove_profile).pack(side="left", padx=6)
+        ctk.CTkButton(controls, text="Review and launch…", command=launch).pack(side="left", padx=6)
+        stop_button = ctk.CTkButton(controls, text="No running process", state="disabled", command=lambda: None)
+        stop_button.pack(side="left", padx=6)
+        refresh_profiles()
+
+    def _wireless_endpoints(self) -> None:
+        from adha_pro.diagnostics.wireless_pairing import (
+            WirelessIdentityChanged,
+            WirelessPairingManager,
+        )
+
+        ctk.CTkLabel(
+            self._host, text="Wireless endpoint manager",
+            font=ctk.CTkFont(size=22, weight="bold"),
+        ).pack(anchor="w", pady=6)
+        ctk.CTkLabel(
+            self._host,
+            text="Android 11+ Wireless debugging only. Enter the exact pairing and connection endpoints shown "
+                 "on the device; ADHA does not scan networks or enable legacy TCP debugging. Pairing codes "
+                 "are used only for the pairing request and are never saved or activity-logged.",
+            wraplength=760, justify="left",
+        ).pack(anchor="w", pady=(0, 10))
+        try:
+            manager = WirelessPairingManager(self.services.data_dir / "wireless-endpoints.json")
+        except Exception as exc:
+            ctk.CTkLabel(self._host, text=f"Local endpoint state unavailable: {exc}",
+                         wraplength=760).pack(anchor="w")
+            return
+
+        pairing = ctk.CTkEntry(self._host, placeholder_text="Pairing endpoint shown on Android · host:port")
+        pairing.pack(fill="x", pady=4)
+        connection = ctk.CTkEntry(self._host, placeholder_text="Connect endpoint shown on Android · host:port")
+        connection.pack(fill="x", pady=4)
+        code = ctk.CTkEntry(self._host, placeholder_text="Current six-digit pairing code", show="•")
+        code.pack(fill="x", pady=4)
+        endpoints = ctk.CTkOptionMenu(self._host, values=["No locally paired endpoints"])
+        endpoints.pack(anchor="w", pady=6)
+        endpoint_by_label = {}
+        state = ctk.CTkLabel(self._host, text="No endpoint selected.", wraplength=760, justify="left")
+        state.pack(anchor="w", pady=5)
+        buttons = ctk.CTkFrame(self._host, fg_color="transparent")
+        buttons.pack(anchor="w", pady=4)
+
+        def refresh():
+            try:
+                endpoint_by_label.clear()
+                for item in manager.list():
+                    label = (
+                        f"{item.connection_endpoint} · "
+                        f"{'trusted' if item.trusted_identity else 'identity unverified'} · "
+                        f"{'connected' if item.connected else 'disconnected'}"
+                    )
+                    endpoint_by_label[label] = item
+                labels = list(endpoint_by_label) or ["No locally paired endpoints"]
+                endpoints.configure(values=labels)
+                endpoints.set(labels[0])
+                state.configure(
+                    text="Local trust is separate from Android-side pairing. Revoke pairing on the phone "
+                         "under Developer options → Wireless debugging → Forget this computer."
+                )
+            except Exception as exc:
+                state.configure(text=f"Endpoint list unavailable: {exc}")
+
+        def selected_endpoint():
+            item = endpoint_by_label.get(endpoints.get())
+            if item is None:
+                raise ValueError("Select an explicitly paired endpoint.")
+            return item.connection_endpoint
+
+        def run_action(title, action):
+            try:
+                lease = self.services.operations.begin("wireless-" + title.casefold().replace(" ", "-"))
+            except Exception as exc:
+                state.configure(text=str(exc))
+                return
+
+            def work():
+                try:
+                    message = action()
+                    error = None
+                except Exception as exc:
+                    message = str(exc)
+                    error = exc
+                finally:
+                    lease.release()
+                def done():
+                    state.configure(text=message)
+                    if error is None:
+                        self.services.logs.add("activity", title + " completed for a selected wireless endpoint.")
+                    refresh()
+                self.after(0, done)
+            threading.Thread(target=work, daemon=True).start()
+
+        def pair_endpoint():
+            pair_address = pairing.get()
+            connect_address = connection.get()
+            pairing_code = code.get()
+            code.delete(0, "end")
+            if not pair_address or not connect_address or not pairing_code:
+                messagebox.showinfo("Pair wireless endpoint", "Enter both displayed endpoints and the current code.", parent=self)
+                return
+            run_action(
+                "Wireless pairing",
+                lambda: manager.pair(pair_address, pairing_code, connect_address),
+            )
+
+        def connect_endpoint():
+            try:
+                endpoint = selected_endpoint()
+            except ValueError as exc:
+                messagebox.showinfo("Connect wireless endpoint", str(exc), parent=self)
+                return
+            try:
+                lease = self.services.operations.begin("wireless-connect")
+            except Exception as exc:
+                state.configure(text=str(exc))
+                return
+
+            def connect(confirm=False):
+                try:
+                    result = manager.connect(endpoint, confirm_identity_change=confirm)
+                    self.after(0, lambda: state.configure(text=result))
+                    self.services.logs.add("activity", "Connected to an explicitly selected wireless endpoint.")
+                    self.after(0, refresh)
+                except WirelessIdentityChanged as exc:
+                    message = str(exc)
+                    def confirm_change(message=message):
+                        if not messagebox.askyesno(
+                            "Device identity changed",
+                            message + "\n\nDo you explicitly trust the device currently at this endpoint?",
+                            parent=self, default="no",
+                        ):
+                            state.configure(text="Identity changed; endpoint remains disconnected.")
+                            refresh()
+                            return
+                        run_action(
+                            "Wireless identity confirmation",
+                            lambda: manager.connect(endpoint, confirm_identity_change=True),
+                        )
+                    self.after(0, confirm_change)
+                except Exception as exc:
+                    self.after(0, lambda: state.configure(text=str(exc)))
+                finally:
+                    lease.release()
+            threading.Thread(target=connect, daemon=True).start()
+
+        def disconnect_endpoint():
+            try:
+                endpoint = selected_endpoint()
+                if not messagebox.askyesno(
+                    "Disconnect wireless endpoint", f"Disconnect {endpoint}? Android-side pairing remains active.",
+                    parent=self, default="no",
+                ):
+                    return
+            except ValueError as exc:
+                messagebox.showinfo("Disconnect wireless endpoint", str(exc), parent=self)
+                return
+            run_action("Wireless disconnect", lambda: manager.disconnect(endpoint))
+
+        def forget_endpoint():
+            try:
+                endpoint = selected_endpoint()
+            except ValueError as exc:
+                messagebox.showinfo("Forget wireless endpoint", str(exc), parent=self)
+                return
+            if messagebox.askyesno(
+                "Forget local endpoint",
+                f"Remove {endpoint} from ADHA's local list? This does not revoke Android-side pairing.",
+                parent=self, default="no",
+            ):
+                manager.forget(endpoint)
+                refresh()
+
+        ctk.CTkButton(buttons, text="Pair…", command=pair_endpoint).pack(side="left", padx=(0, 6))
+        ctk.CTkButton(buttons, text="Connect selected", command=connect_endpoint).pack(side="left", padx=6)
+        ctk.CTkButton(buttons, text="Disconnect selected", command=disconnect_endpoint).pack(side="left", padx=6)
+        ctk.CTkButton(buttons, text="Forget local record", command=forget_endpoint).pack(side="left", padx=6)
+        refresh()
 
     def _fastboot(self) -> None:
         serials = sorted({d.serial for d in self.station.devices if d.mode.lower() == "fastboot" and d.serial})
@@ -1063,10 +1737,19 @@ class AuditorWindow(ctk.CTk):
             return
 
         def work() -> None:
-            code, text = run_cmd(resolved_args, timeout=120)
-            kind = "activity" if code == 0 else "error"
-            self.services.logs.add(kind, f"{' '.join(args)}\n{text[:2000]}")
-            self.after(0, lambda: messagebox.showinfo("Output", (text or f"exit {code}")[:1400]))
+            lease = None
+            try:
+                if args and args[0] in {"adb", "fastboot"}:
+                    lease = self.services.operations.begin(" ".join(args[:2]))
+                code, text = run_cmd(resolved_args, timeout=120)
+                kind = "activity" if code == 0 else "error"
+                self.services.logs.add(kind, f"{' '.join(args)}\n{text[:2000]}")
+                self.after(0, lambda: messagebox.showinfo("Output", (text or f"exit {code}")[:1400]))
+            except Exception as exc:
+                self.after(0, lambda: messagebox.showerror("Command", str(exc)))
+            finally:
+                if lease is not None:
+                    lease.release()
 
         threading.Thread(target=work, daemon=True).start()
 
@@ -1090,6 +1773,36 @@ class AuditorWindow(ctk.CTk):
         ctk.CTkButton(self._host, text="Export JSON", command=lambda: save("json")).pack(anchor="w", pady=4)
         ctk.CTkButton(self._host, text="Export HTML", command=lambda: save("html")).pack(anchor="w", pady=4)
         ctk.CTkButton(self._host, text="Export PDF", command=lambda: save("pdf")).pack(anchor="w", pady=4)
+
+        def save_evidence():
+            path = filedialog.asksaveasfilename(
+                defaultextension=".json", filetypes=[("Versioned evidence JSON", "*.json")]
+            )
+            if not path:
+                return
+            try:
+                payload = self.plugins.invoke(
+                    "adha.evidence-json", "serialize",
+                    {
+                        "device.count": str(len(self.station.devices)),
+                        "scan.status": self._scan_evidence.status(),
+                        "scan.sampled_at": (
+                            self._scan_evidence.sampled_at.isoformat()
+                            if self._scan_evidence.sampled_at else "unknown"
+                        ),
+                        "host.platform": self.station.env.os_name[:100],
+                    },
+                    1,
+                )
+                Path(path).write_bytes(payload)
+            except (OSError, ValueError) as exc:
+                messagebox.showerror("Evidence export", str(exc))
+                return
+            self.services.logs.add("activity", "Wrote versioned evidence JSON")
+
+        ctk.CTkButton(
+            self._host, text="Export versioned evidence JSON…", command=save_evidence
+        ).pack(anchor="w", pady=4)
 
     def _activity(self) -> None:
         query = ctk.CTkEntry(self._host, placeholder_text="Search recent activity")
@@ -1185,6 +1898,21 @@ class AuditorWindow(ctk.CTk):
             ctk.CTkLabel(card, text=f"{case.case_id} · {case.status}",
                          font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=12, pady=(8, 2))
             ctk.CTkLabel(card, text=case.symptom, wraplength=680).pack(anchor="w", padx=12, pady=(0, 8))
+            def add_note(case_id=case.case_id):
+                marker = simpledialog.askstring(
+                    "Technician marker", "Add a note to this case", parent=self
+                )
+                if marker and marker.strip():
+                    try:
+                        self.plugins.invoke(
+                            "adha.bench-operations", "record_marker", case_id, marker
+                        )
+                        self.show("Repair casebook")
+                    except (OSError, ValueError) as exc:
+                        messagebox.showerror("Repair case", str(exc))
+            ctk.CTkButton(card, text="Add case note…", command=add_note).pack(
+                anchor="w", padx=12, pady=(0, 8)
+            )
             def export_case(case_id=case.case_id):
                 path = filedialog.asksaveasfilename(defaultextension=".zip", filetypes=[("Case export", "*.zip")])
                 if path:

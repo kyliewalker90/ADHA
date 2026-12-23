@@ -95,6 +95,22 @@ class PluginRegistry:
         except KeyError as exc:
             raise PluginError("Plugin is not registered in this session.") from exc
 
+    def invoke(self, plugin_id: str, operation: str, *args, **kwargs):
+        """Dispatch only operations declared by a trusted manifest."""
+        registered = self.get(plugin_id)
+        if not isinstance(operation, str) or operation not in registered.manifest.operations:
+            raise PluginError("Plugin operation is not declared by its trusted manifest.")
+        method_name = operation
+        if registered.manifest.category.value == "vendor_device_provider":
+            method_name = {
+                "enumerate": "enumerate_devices",
+                "inspect": "inspect_device",
+            }.get(operation, operation)
+        method = getattr(registered.adapter, method_name, None)
+        if not callable(method):
+            raise PluginError("Plugin operation has no compatible host adapter.")
+        return method(*args, **kwargs)
+
     def list_registered(self) -> tuple[PluginManifest, ...]:
         return tuple(
             self._registered[plugin_id].manifest

@@ -28,9 +28,64 @@ def _card(parent):
     return frame
 
 
-def render_readiness(app):
-    from adha_pro.diagnostics.connection_doctor import diagnose
+def render_evidence_summary(app, *, compact=False):
+    from adha_pro.diagnostics.workflow_readiness import evaluate_workflows
+    import time
+    from adha_pro.core.intelligence import mtk_ready
 
+    section = _card(app._host)
+    _line(section, "Evidence readiness", bold=True)
+    mtk_checks = mtk_ready(app.station) if app._scan_evidence.status() == "current" else ()
+    service_mode_verified = bool(mtk_checks) and all(ok for _, ok, _ in mtk_checks)
+    mtp_at = getattr(app, "_mtp_access_at", None)
+    driver_at = getattr(app, "_driver_health_at", None)
+    file_access_verified = bool(
+        getattr(app, "_mtp_access_verified", False)
+        and mtp_at is not None
+        and 0 <= time.monotonic() - mtp_at <= 90
+    )
+    driver_health_state = getattr(app, "_driver_health_state", "unknown")
+    if driver_at is None or not 0 <= time.monotonic() - driver_at <= 90:
+        driver_health_state = "unknown"
+    assessments = evaluate_workflows(
+        app.station,
+        app._scan_evidence,
+        driver_health_state=driver_health_state,
+        file_access_verified=file_access_verified,
+        service_mode_verified=service_mode_verified,
+    )
+    for assessment in assessments:
+        detail = ", ".join(f"{label}: {state}" for label, state in assessment.prerequisites)
+        _line(
+            section,
+            f"{assessment.workflow} · {assessment.status.upper()} · {detail}",
+            color=GOOD if assessment.status == "ready" else CAUTION,
+        )
+        if not compact:
+            _line(section, "; ".join(assessment.coverage))
+            _line(
+                section,
+                f"Evidence age: {assessment.age_seconds if assessment.age_seconds is not None else 'unknown'}s "
+                f"· sampled {assessment.sampled_at or 'not recorded'}",
+            )
+    buttons = ctk.CTkFrame(section, fg_color="transparent")
+    buttons.pack(anchor="w", padx=12, pady=7)
+    ctk.CTkButton(
+        buttons, text="Open workflow readiness",
+        command=lambda: app.show("Developer readiness"), width=170,
+    ).pack(side="left", padx=(0, 8))
+    ctk.CTkButton(
+        buttons, text="Repair casebook",
+        command=lambda: app.show("Repair casebook"), width=135,
+    ).pack(side="left")
+    _line(
+        section,
+        "2.0 Evidence replay and remote bench exchange are planned foundations, not available execution features.",
+    )
+
+
+def render_readiness(app):
+    render_evidence_summary(app)
     overview = _card(app._host)
     _line(overview, "Connection Doctor", bold=True)
     _line(overview, "Select the task you need. Detection is not permission to modify a device.")
@@ -51,11 +106,15 @@ def render_readiness(app):
     options.pack(side="left")
     ctk.CTkButton(actions, text="Scan now", command=app.scan, width=100).pack(side="left", padx=8)
     if evidence.status() == "current":
-        finding = diagnose(app.station, workflow=app._doctor_workflow)
-        _line(overview, finding.title, bold=True, color=GOOD if finding.ready else CAUTION)
-        for value in finding.evidence:
+        finding = app.plugins.invoke(
+            "adha.diagnostic-rules", "evaluate",
+            {"station": app.station, "workflow": app._doctor_workflow}, 2,
+        )[0]
+        ready = finding["state"] == "ready"
+        _line(overview, finding["title"], bold=True, color=GOOD if ready else CAUTION)
+        for value in filter(None, finding["evidence"].split(" | ")):
             _line(overview, value)
-        for index, value in enumerate(finding.next_steps, 1):
+        for index, value in enumerate(filter(None, finding["next_steps"].split(" | ")), 1):
             _line(overview, f"{index}. {value}")
     else:
         _line(overview, "Start with a fresh scan. ADHA will not mark this workflow ready using old or missing evidence.",
@@ -137,6 +196,14 @@ def open_toolchain(app):
                 result = inspect_toolchain(managed, bundled_platform_tools=packaged,
                                            required_java=required_java, required_sdk_platform=required_api)
                 text = format_inventory(result, include_paths=True)
+                provider_tools = app.plugins.invoke(
+                    "adha.toolchain-provider", "inspect"
+                )
+                if provider_tools:
+                    text += "\n\nNative provider records:\n" + "\n".join(
+                        f"{tool.name}: {tool.version or 'version unknown'} · {tool.path}"
+                        for tool in provider_tools
+                    )
             except (ValueError, OSError):
                 text = "ADHA could not complete the inspection. Check the SDK and Java directories, then retry."
             app.after(0, lambda: complete(text))
@@ -145,6 +212,50 @@ def open_toolchain(app):
 
     button = ctk.CTkButton(form, text="Inspect", width=110, command=inspect)
     button.pack(side="left")
+
+    def inspect_project():
+        from tkinter import filedialog
+        from adha_pro.diagnostics.project_toolchain import assess_project, inspect_project
+
+        folder = filedialog.askdirectory(title="Choose Android project root", parent=window)
+        if not folder:
+            return
+        button.configure(state="disabled")
+        display(
+            "Reading bounded Android project metadata only. Gradle scripts and build configuration are never executed."
+        )
+
+        def work_project():
+            try:
+                requirements = inspect_project(folder)
+                managed = app.services.tools_dir / "platform-tools"
+                packaged = Path(__file__).resolve().parents[2] / "platform-tools"
+                inventory = inspect_toolchain(
+                    managed if managed.is_dir() else None,
+                    bundled_platform_tools=packaged if packaged.is_dir() else None,
+                )
+                compatibility = assess_project(requirements, inventory)
+                states = {"compatible": "MEETS KNOWN MINIMUM", "incompatible": "GAP FOUND", "unknown": "UNKNOWN"}
+                lines = [
+                    f"Compatibility matrix {compatibility.matrix_version}",
+                    f"Project requirements: compile SDK {requirements.compile_sdk or 'unknown'} · "
+                    f"Build-tools {requirements.build_tools or 'unknown'} · Gradle {requirements.gradle or 'unknown'} · "
+                    f"AGP {requirements.agp or 'unknown'}",
+                    "",
+                ]
+                lines.extend(
+                    f"{states[state]} · {name}: {detail}"
+                    for name, state, detail in compatibility.checks
+                )
+                lines.extend(("", "Only static metadata was inspected; compatibility is not a build or firmware-safety guarantee."))
+                text = "\n".join(lines)
+            except (OSError, ValueError) as exc:
+                text = f"Project metadata could not be inspected: {exc}"
+            app.after(0, lambda: complete(text))
+
+        threading.Thread(target=work_project, daemon=True).start()
+
+    ctk.CTkButton(form, text="Inspect project…", width=125, command=inspect_project).pack(side="left", padx=6)
     inspect()
 
 
@@ -174,7 +285,21 @@ def open_driver_codes(app):
             text = "\n".join(lines)
         except (ValueError, OSError):
             text = "Windows did not return a completed problem-code scan."
-        app.after(0, lambda: display(text))
+            state = "unknown"
+        else:
+            state = (
+                "blocked" if result.state == "problems"
+                else "verified" if result.state == "ok" and not result.unverified
+                else "unknown"
+            )
+        def complete():
+            import time
+            app._driver_health_state = state
+            app._driver_health_at = time.monotonic()
+            display(text)
+            if app._title.cget("text") in {"Dashboard", "Developer readiness"}:
+                app.show(app._title.cget("text"))
+        app.after(0, complete)
 
     threading.Thread(target=work, daemon=True).start()
 
