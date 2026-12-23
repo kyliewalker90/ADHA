@@ -29,7 +29,7 @@ Open **Backup & restore** and choose **Open backup** to authenticate and search 
 
 Run `python preview.py` in a development environment with dependencies installed to try the sample. It creates a synthetic backup and destination inside `Preview data` alongside the script. Use the sample password `restore-demo` only for this exercise. The demo opens Backup & restore and Activity with device scanning disabled. Selecting another folder for a confirmed restore can write files there.
 
-See the [four-release roadmap](../ROADMAP.md) for the planned 2.0 workspace and Rescue Timeline.
+See the [release roadmap](../ROADMAP.md) for the proposed 1.8.5, 1.9.0, 1.9.5, and 1.9.9 milestones, each with five major improvements and two new features, followed by the 2.0 Change Rehearsal Lab proposal.
 
 ## Windows setup (1.6.5 stable)
 

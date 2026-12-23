@@ -359,3 +359,53 @@ def delete(path):
     path = Path(path)
     if _regular(path):
         path.unlink()
+
+
+def snapshot_directory(data_dir):
+    path = Path(data_dir) / "health-baselines"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _snapshot_name(name):
+    if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._ -]{0,63}", name):
+        raise ValueError("Use a name with 1 to 64 letters, numbers, spaces, dots, underscores or hyphens.")
+    if name.strip().casefold() in {"", ".", ".."}:
+        raise ValueError("Baseline name is required.")
+    return name.strip()
+
+
+def save_named(data_dir, name, baseline):
+    name = _snapshot_name(name)
+    path = snapshot_directory(data_dir) / f"{name}.json"
+    if path.exists():
+        raise FileExistsError("A named baseline already exists.")
+    save(path, baseline)
+    return path
+
+
+def load_named(data_dir, name):
+    name = _snapshot_name(name)
+    return load(snapshot_directory(data_dir) / f"{name}.json")
+
+
+def list_named(data_dir):
+    root = snapshot_directory(data_dir)
+    result = []
+    for path in sorted(root.glob("*.json"), key=lambda item: item.name.casefold()):
+        try:
+            baseline = load(path)
+        except (OSError, ValueError):
+            continue
+        if baseline is not None:
+            result.append((path.stem, baseline))
+    return tuple(result)
+
+
+def delete_named(data_dir, name):
+    name = _snapshot_name(name)
+    path = snapshot_directory(data_dir) / f"{name}.json"
+    if not path.exists():
+        return False
+    delete(path)
+    return True

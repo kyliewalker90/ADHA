@@ -91,6 +91,8 @@ class AuditorWindow(ctk.CTk):
             "Backup & restore",
             "Reports",
             "Activity",
+            "Connection flight recorder",
+            "Repair casebook",
             "Support & diagnostics",
             "Settings",
         ):
@@ -147,6 +149,8 @@ class AuditorWindow(ctk.CTk):
             "Fastboot": self._fastboot,
             "Reports": self._reports,
             "Activity": self._activity,
+            "Connection flight recorder": self._flight_recorder,
+            "Repair casebook": self._casebook,
             "Support & diagnostics": self._support,
             "Settings": self._settings,
         }[name]
@@ -241,6 +245,14 @@ class AuditorWindow(ctk.CTk):
         if self._scan_evidence.status() != "current":
             ctk.CTkLabel(self._host, text=self._scan_evidence.label()).pack(anchor="w")
             return
+        try:
+            from adha_pro.diagnostics.device_interfaces import map_interfaces, format_interface_map
+            interface_map = format_interface_map(map_interfaces(self.station))
+            ctk.CTkLabel(self._host, text="Selected-device interface map",
+                         font=ctk.CTkFont(weight="bold")).pack(anchor="w", pady=(8, 2))
+            ctk.CTkLabel(self._host, text=interface_map, wraplength=760, justify="left").pack(anchor="w", pady=(0, 8))
+        except (OSError, ValueError):
+            ctk.CTkLabel(self._host, text="Interface mapping unavailable; rescan with completed evidence.").pack(anchor="w")
         if not self.station.devices:
             ctk.CTkLabel(self._host, text="No supported device visible. If your phone only charges, select File Transfer and check the USB data cable.").pack(anchor="w")
             return
@@ -1030,14 +1042,28 @@ class AuditorWindow(ctk.CTk):
         self._run_logged(args, False)
 
     def _run_logged(self, args: list[str], _destructive: bool) -> None:
-        if not shutil.which(args[0]) and args[0] not in {"python"}:
+        resolved_args = list(args)
+        if args and args[0] in {"adb", "fastboot"}:
+            from adha_pro.diagnostics.tool_selection import resolve_tool
+            resolved, note = resolve_tool(
+                args[0],
+                platform_tools=self.services.tools_dir / "platform-tools",
+                bundled_platform_tools=Path(__file__).resolve().parents[2] / "platform-tools",
+            )
+            if resolved is None:
+                self.services.logs.add("error", note)
+                messagebox.showerror("Command", note)
+                return
+            resolved_args = [str(resolved), *args[1:]]
+            self.services.logs.add("activity", note)
+        elif not shutil.which(args[0]) and args[0] not in {"python"}:
             note = f"{args[0]} is not on PATH."
             self.services.logs.add("error", note)
             messagebox.showerror("Command", note)
             return
 
         def work() -> None:
-            code, text = run_cmd(args, timeout=120)
+            code, text = run_cmd(resolved_args, timeout=120)
             kind = "activity" if code == 0 else "error"
             self.services.logs.add(kind, f"{' '.join(args)}\n{text[:2000]}")
             self.after(0, lambda: messagebox.showinfo("Output", (text or f"exit {code}")[:1400]))
@@ -1081,16 +1107,122 @@ class AuditorWindow(ctk.CTk):
         query.bind("<KeyRelease>", render)
         render()
 
+    def _flight_recorder(self) -> None:
+        from adha_pro.diagnostics.flight_recorder import FlightRecorder
+
+        recorder = FlightRecorder(self.services.data_dir / "flight-recorder.json")
+        ctk.CTkLabel(self._host, text="Connection Flight Recorder",
+                     font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(
+            self._host,
+            text="Opt-in recording is bounded to the latest 2,000 connection and diagnostic events. "
+                 "Uncertain identity is marked, never guessed.",
+            wraplength=760, justify="left",
+        ).pack(anchor="w", pady=8)
+        status = ctk.CTkLabel(self._host, text=f"{len(recorder.events)} saved events")
+        status.pack(anchor="w", pady=6)
+
+        def refresh():
+            status.configure(text=("Recording" if recorder.recording else "Stopped") +
+                             f" · {len(recorder.events)} saved events")
+
+        def start():
+            recorder.start()
+            recorder.record("diagnostic", "session started")
+            refresh()
+        def stop():
+            recorder.record("diagnostic", "session stopped")
+            recorder.stop()
+            refresh()
+        def marker():
+            text = simpledialog.askstring("Technician marker", "Example: changed cable, switched port")
+            if text:
+                recorder.marker(text)
+                refresh()
+        def clear():
+            if messagebox.askyesno("Delete flight recorder", "Delete all saved connection timeline events?"):
+                recorder.clear()
+                refresh()
+
+        ctk.CTkButton(self._host, text="Start recording", command=start).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Add technician marker", command=marker).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Stop recording", command=stop).pack(anchor="w", pady=4)
+        ctk.CTkButton(self._host, text="Delete recorder data", command=clear, fg_color="#7f1d1d").pack(anchor="w", pady=8)
+
+    def _casebook(self) -> None:
+        from adha_pro.core.casebook import Casebook
+
+        book = Casebook(self.services.data_dir / "repair-cases")
+        ctk.CTkLabel(self._host, text="Repair Casebook",
+                     font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(
+            self._host,
+            text="Cases remain local. Customer contact information is not collected.",
+            wraplength=760, justify="left",
+        ).pack(anchor="w", pady=8)
+        symptom = ctk.CTkEntry(self._host, placeholder_text="Reported symptom", width=520)
+        symptom.pack(anchor="w", pady=6)
+        case_choice = ctk.CTkOptionMenu(self._host, values=["approved", "declined"])
+        case_choice.set("approved")
+        case_choice.pack(anchor="w", pady=4)
+
+        def create():
+            try:
+                case = book.create(symptom.get(), case_choice.get())
+                messagebox.showinfo("Repair case", f"Created case {case.case_id}")
+            except ValueError as exc:
+                messagebox.showerror("Repair case", str(exc))
+
+        ctk.CTkButton(self._host, text="Create repair case", command=create).pack(anchor="w", pady=6)
+        cases = sorted((book.directory.glob("*.json")))
+        for path in cases:
+            try:
+                case = book.load(path.stem)
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+            card = ctk.CTkFrame(self._host, corner_radius=12)
+            card.pack(fill="x", pady=4)
+            ctk.CTkLabel(card, text=f"{case.case_id} · {case.status}",
+                         font=ctk.CTkFont(weight="bold")).pack(anchor="w", padx=12, pady=(8, 2))
+            ctk.CTkLabel(card, text=case.symptom, wraplength=680).pack(anchor="w", padx=12, pady=(0, 8))
+            def export_case(case_id=case.case_id):
+                path = filedialog.asksaveasfilename(defaultextension=".zip", filetypes=[("Case export", "*.zip")])
+                if path:
+                    book.export(case_id, Path(path))
+            ctk.CTkButton(card, text="Export this case", command=export_case).pack(anchor="w", padx=12, pady=(0, 10))
+
     def _support(self):
         import webbrowser
-        from adha_pro.diagnostics.support import export_support
+        from adha_pro.diagnostics.support import export_support, review_export
         ctk.CTkLabel(self._host, text="Troubleshooting & support", font=ctk.CTkFont(size=24, weight="bold")).pack(anchor="w")
         ctk.CTkLabel(self._host, text="Unlock your phone, select File Transfer, and open its storage in your desktop file manager. For ADB, enable debugging and approve the phone prompt.", wraplength=760, justify="left").pack(anchor="w", pady=8)
         ctk.CTkLabel(self._host, text="Export recent events, runtime exceptions, startup errors and USB diagnostics. Redaction is best effort. Review the ZIP before sharing.", wraplength=760, justify="left").pack(anchor="w", pady=8)
+        include_logs = ctk.BooleanVar(value=True)
+        ctk.CTkCheckBox(self._host, text="Include raw application and startup logs", variable=include_logs).pack(anchor="w", pady=6)
+        def review():
+            details = review_export(self.station, self.services.logs, self.services.data_dir, include_logs=bool(include_logs.get()))
+            window = ctk.CTkToplevel(self)
+            window.title("Support export review")
+            window.geometry("700x480")
+            output = ctk.CTkTextbox(window)
+            output.pack(fill="both", expand=True, padx=12, pady=12)
+            output.insert("1.0", "\n".join([
+                "Contents:",
+                *(f"• {name}" for name in details["contents"]),
+                "",
+                details["redaction"],
+                f"Raw logs: {'included' if details['raw_logs_included'] else 'excluded'}",
+                "Backup archives: excluded",
+                "Customer contact information: excluded",
+            ]))
+            output.configure(state="disabled")
         def save():
             path = filedialog.asksaveasfilename(defaultextension=".zip", filetypes=[("Support archive", "*.zip")])
             if path:
-                self._storage_job("Support export", lambda: export_support(Path(path), self.station, self.services.logs, self.services.data_dir))
+                self._storage_job("Support export", lambda: export_support(
+                    Path(path), self.station, self.services.logs, self.services.data_dir,
+                    include_logs=bool(include_logs.get())))
+        ctk.CTkButton(self._host, text="Review export contents", command=review).pack(anchor="w", pady=4)
         ctk.CTkButton(self._host, text="Save diagnostic ZIP", command=save, height=42).pack(anchor="w", pady=8)
         def hardware():
             import json

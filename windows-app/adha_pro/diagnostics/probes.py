@@ -126,7 +126,19 @@ def platform_tool(name):
             path = root / "platform-tools" / (name + ".exe")
             if path.is_file():
                 return str(path)
-    return shutil.which(name)
+    selected = shutil.which(name)
+    if not selected:
+        return None
+    try:
+        from adha_pro.diagnostics.tool_selection import resolve_tool
+        managed = data_dir() / "tools" / "platform-tools" if os.name == "nt" else None
+        bundled = Path(__file__).resolve().parents[2] / "platform-tools" if os.name == "nt" else None
+        resolved, _ = resolve_tool(name, platform_tools=managed, bundled_platform_tools=bundled)
+        if resolved is not None:
+            return str(resolved)
+    except (OSError, ValueError):
+        pass
+    return selected
 
 
 def _transport_access_denied(text: str) -> bool:
